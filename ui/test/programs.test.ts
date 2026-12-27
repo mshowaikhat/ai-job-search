@@ -109,6 +109,14 @@ describe("each kind of programme: yes or no", () => {
     expect(searchRoles({ roles: [], experience: [], graduatePrograms: true })).toEqual([]);
   });
 
+  test("a title that names only the level is worth a look for someone at that level, and off target for others", () => {
+    for (const title of ["Fresh Graduate", "Fresh Graduate Opportunities", "حديثي التخرج"]) {
+      expect(titleGate({ ...base, experience: ["entry"] })(title).tier).toBe("maybe");
+      expect(titleGate({ ...base, experience: ["senior"] })(title).tier).toBe("off_target");
+    }
+    expect(titleGate({ ...base, experience: ["entry"] })("Fresh Graduate Nurse").tier).toBe("off_target");
+  });
+
   test("someone looking for a first job also gets its searches, and a later level adds none", () => {
     expect(searchRoles({ roles: ["Data Analyst"], experience: ["intern", "entry"] })).toEqual(["Data Analyst", "Intern", "Trainee", "Fresh Graduate"]);
     expect(searchRoles({ roles: ["Data Analyst"], experience: ["entry", "mid"] })).toEqual(["Data Analyst", "Fresh Graduate"]);

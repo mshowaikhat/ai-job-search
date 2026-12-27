@@ -11,7 +11,7 @@ import { yearsLimit } from "./choices.ts";
 import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setLinkedInOnly, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, askRecheck, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, recordLook, lastCheck, lastFailures, listRules, markSeen,
+  addRule, askRecheck, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, noteLook, lastCheck, lastFailures, listRules, markSeen,
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringNow, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
@@ -708,7 +708,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       // What the check stored stays; the line must not say it is still going.
       const error = err instanceof Error ? err.message : String(err);
       console.error(`check: ${error}`);
-      if (refresh!.id === started.id && beforeScoring()) finishCycle({ ok: false, error, scored: 0, problem: null });
+      if (refresh!.id !== started.id) return;
+      // Left unfinished, it would be the check every later press joins.
+      if (refresh!.finished === null) update({ ...refresh!, finished: { at: new Date().toISOString(), ok: false, error } });
+      if (beforeScoring()) finishCycle({ ok: false, error, scored: 0, problem: null });
     });
     return started;
   }
@@ -782,7 +785,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const ok = error === null && (failed < count || count === 0);
     checked(`${count} sources, ${failed} failed`);
     cycle.found = foundBy(refresh!);
-    if (ok && count > 0) recordLook(db(), cycle.since);
+    if (ok && count > 0) noteLook(db(), cycle.since);
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });

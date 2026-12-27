@@ -1,5 +1,5 @@
 // What a posting's own words say of the level it wants, read by code for a posting no AI has read (db evaluateJobs,
-// saveText). A wrong reading would hide a job the person can get, so whatever is unsure reads as nothing.
+// saveText). It orders the list and never sets a job aside (inboxGroup), and whatever is unsure reads as nothing.
 import { programFor, stageOf, type DoorKind } from "./relevance.ts";
 import { normalize } from "./text.ts";
 

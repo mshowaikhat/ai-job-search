@@ -171,6 +171,7 @@ export function searchRoles(prefs: Pick<RelevancePrefs, "roles" | "experience" |
 // though it is a job type and not a kind of programme.
 const PROGRAMMES = [
   ...PROGRAMS.flatMap(([, terms]) => terms), "internship", "intern", "summer internship", "co op", "coop", "trainee program", "تدريب تعاوني",
+  "fresh graduate", "fresh graduates", "حديث التخرج", "حديثي التخرج",
 ];
 
 // A programme track this broad says nothing of the work ("Engineering Graduate Program"): kept when the user asked for
@@ -230,7 +231,7 @@ const TECH_KINDS = ["developer", "programmer", "مطور", "مبرمج"];
 const SOFTWARE_KINDS = ["engineer", "مهندس", ...TECH_KINDS];
 // Words an entry programme's title uses beside the programme itself.
 const PROGRAMME_WORDS = new Set([
-  ...PROGRAMMES.flatMap((p) => tokens(p)), ...STAGE_WORDS, "training", "program", "programme", "programs", "summer", "trainee", "برنامج",
+  ...PROGRAMMES.flatMap((p) => tokens(p)), ...STAGE_WORDS, "training", "program", "programme", "programs", "summer", "trainee", "opportunity", "opportunities", "برنامج",
 ]);
 
 // A programme role ("Graduate Development Program") names no role of its own: the programme rule covers it.
@@ -353,13 +354,14 @@ const ENROLMENT = [
   /\b(?:must|should|need\s+to|have\s+to)\s+be\s+(?:a\s+)?(?:current|full[ -]time|final[ -]year|penultimate[ -]year|returning|university|college)\s+(?:\w+\s+)?student\b/g,
   /\bcurrent\s+(?:university\s+|college\s+|undergraduate\s+|graduate\s+|masters?\s+|phd\s+)?student\b/g,
   /\benrolled\s+in\s+(?:a|an)\s+(?:accredited\s+)?(?:university|college|bachelors?|masters?|degree|undergraduate|graduate\s+program)/g,
-  /\bstudents?\s+(?:(?:who\s+(?:are|is)|must\s+be)\s+)?(?:currently\s+)?enrolled\b/g,
+  // Only when it speaks to the applicant: "support students enrolled in the programme" is a duty.
+  /\b(?:you\s+are|you\W?\s?re|open\s+to|must\s+be|applicants\s+are)\s+(?:an?\s+)?(?:\w+\s+){0,2}students?\s+(?:who\s+(?:are|is)\s+)?enrolled\b/g,
   /\b(?:internship|co[ -]?op|cooperative\s+training)\b[^.\n]{0,40}\b(?:designed|built|intended|open)\s+(?:for|to(?:\s+(?:give|offer|help|provide))?)\s+(?:\w+\s+)?students\b/g,
   /\b(?:proof\s+of\s+enrol?lment|student\s+status|rising\s+(?:junior|senior|sophomore))\b/g,
   /\breturn(?:ing)?\s+to\s+(?:school|university|college)\b/g,
   /على مقاعد الدراسه|طالبه? (?:جامعي|حالي|منتظم|مسجل)|يدرس حاليا|(?:مسجل|مقيد|ملتحق)(?:ا)? (?:حاليا )?(?:في|ب)(?:ال)?(?:جامعه|كليه|برنامج دراسي)/gu,
 ];
-const ENROLMENT_OPEN = /\b(?:recent|fresh|new)\s+graduates?\b|\b(?:recently|newly)\s+graduated\b|\bgraduates?\s+(?:are\s+)?(?:also\s+)?(?:welcome|eligible|can\s+apply|may\s+apply)\b|\bor\s+(?:a\s+)?graduates?\b|حديثي التخرج|الخريجين/u;
+const ENROLMENT_OPEN = /\b(?:recent|fresh|new)\s+graduates?\b|\b(?:recently|newly)\s+graduated\b|\bgraduates?\s+(?:are\s+)?(?:also\s+)?(?:welcome|eligible|can\s+apply|may\s+apply)\b|\bor\s+(?:a\s+)?graduates?\b|\band\s+graduates\b|حديثي التخرج|الخريجين/u;
 // What came just before a match says it is one choice among others: "a degree, or currently pursuing one".
 const ALTERNATIVE = /(?:\bor|\band\/or|,)\s+(?:are\s+|be\s+)?$/;
 

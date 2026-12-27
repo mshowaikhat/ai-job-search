@@ -6,6 +6,7 @@ import type { InboxEntry } from "../src/lib/api.ts";
 import { holdOf, holdOrder, lookOnly, viewRemoved, viewWithout } from "../src/inbox/model.ts";
 import type { SourceResult } from "../server/refresh.ts";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
+import { open } from "../server/db/index.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -23,7 +24,7 @@ function served(answers: SourceResult[]) {
     await api.routes.request("/refresh", { method: "POST" });
     for (let i = 0; i < 300 && (await get<Status>("/status")).activity.phase !== "done"; i++) await Bun.sleep(10);
   };
-  return { get, look, inbox: () => get<InboxView>("/inbox/groups"), aside: (ask: string) => get<AsidePage>(`/inbox/aside?${ask}`) };
+  return { ws, get, look, inbox: () => get<InboxView>("/inbox/groups"), aside: (ask: string) => get<AsidePage>(`/inbox/aside?${ask}`) };
 }
 
 const analyst = { ...fixtureJob(90), title: "Data Analyst", company: "Look Co", description: TEXT };
@@ -63,6 +64,18 @@ test("a copy of a job already known is counted as repeated, and the job it was f
 
 const job = (id: string, over: Partial<InboxEntry> = {}) => ({ id, title: id, company: null, firstSeen: "2026-12-02T09:00:30.000Z", group: "main", program: null, ...over }) as InboxEntry;
 const LAST = { since: "2026-12-02T09:00:00.000Z", until: "2026-12-02T09:01:00.000Z", main: 1, unscored: 0, lower: 0, setAside: 0, repeats: 0, into: [] };
+
+test("a look that cannot be written down still ends, and the next press starts another", async () => {
+  const s = served([found(analyst), found(nurse)]);
+  const store = open(s.ws.db);
+  store.db.run("CREATE TRIGGER stuck BEFORE INSERT ON last_look BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+  await s.look();
+  const first = (await s.get<Status>("/status")).refresh!;
+  expect(first.finished).toMatchObject({ ok: true });
+  await s.look();
+  expect((await s.get<Status>("/status")).refresh!.id).not.toBe(first.id);
+  store.db.close();
+});
 
 test("saving or removing a job of the last look moves it in the line at once", () => {
   const view: InboxView = { main: [job("a"), job("old", { firstSeen: "2026-11-01T00:00:00.000Z" })], unscored: [], lower: [], setAside: { count: 0, programs: { graduate: 0, tamheer: 0 } }, last: LAST };

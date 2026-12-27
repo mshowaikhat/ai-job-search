@@ -2,9 +2,9 @@
 // posting's text before any AI reads it, graduate jobs lifted out of Lower, and unscored jobs on their own while an AI is
 // chosen. Every count that names a group says the same.
 import { describe, expect, test } from "bun:test";
-import { effectOfSave, preferencesView } from "../server/changes.ts";
+import { preferencesView } from "../server/changes.ts";
 import {
-  getScore, inboxCount, inboxEntries, inboxGroups, inboxTally, inboxView, open, ownTitle, recordLook, saveScores, saveText, scoringQueue, setStatus, skip, startScoreRun,
+  getScore, inboxCount, inboxEntries, inboxGroups, inboxTally, inboxView, open, ownTitle, recordLook, saveScores, scoringQueue, setStatus, skip, startScoreRun,
   syncVerdicts, textQueue, upsertJob, type Store,
 } from "../server/db/index.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
@@ -39,35 +39,36 @@ const agrees = (store: Store, p: Preferences) => {
 };
 
 describe("the years a posting's words ask for, before an AI reads it", () => {
-  test("set it aside past the limit the person typed, and it comes back when they raise it", () => {
+  test("never set it aside: it goes last, and the AI still reads it", () => {
     const store = open(":memory:");
-    const id = add(store, "Requirements: 3+ years of experience.");
-    syncVerdicts(store, prefs({ maxYearsAsked: 2 }));
-    expect(where(store, id)).toEqual({ group: "set_aside", kind: "years", asked: 3, limit: 2 });
-    agrees(store, prefs({ maxYearsAsked: 2 }));
-    expect(effectOfSave(store, prefs({ maxYearsAsked: 2 }), prefs({ maxYearsAsked: 3 }), [])).toMatchObject({ back: 1 });
-    syncVerdicts(store, prefs({ maxYearsAsked: 3 }));
-    expect(where(store, id)).toEqual({ group: "main" });
+    const p = prefs({ ...AI, maxYearsAsked: 2 });
+    const [senior, open_] = [add(store, "Requirements: 5+ years of experience."), add(store, "A degree is needed.")];
+    syncVerdicts(store, p);
+    expect(inboxGroups(store).unscored.map((j) => j.id)).toEqual([open_, senior]);
+    expect(scoringQueue(store).map((j) => j.id).sort()).toEqual([open_, senior].sort());
+    agrees(store, p);
   });
 
-  test.each([[3, "main"], [4, "set_aside"]])("a limit from the levels works as it does on a score: %p years is %p", (years, group) => {
-    const store = open(":memory:");
-    const id = add(store, `Requirements: ${years}+ years of experience.`);
-    syncVerdicts(store, prefs());
-    expect(where(store, id).group).toBe(group as "main");
-    agrees(store, prefs());
-  });
-
-  test("are read when the text arrives later, and the job no longer waits for the AI until the limit lets it in", () => {
-    const store = open(":memory:");
-    const id = add(store, null);
-    syncVerdicts(store, prefs({ maxYearsAsked: 2 }));
-    expect(where(store, id)).toEqual({ group: "main" });
-    saveText(store, id, `Requirements: 5+ years of experience.${FILLER}`, "detail");
-    expect(where(store, id)).toMatchObject({ kind: "years", asked: 5 });
-    expect(scoringQueue(store)).toEqual([]);
-    syncVerdicts(store, prefs({ maxYearsAsked: 5 }));
-    expect(scoringQueue(store).map((j) => j.id)).toEqual([id]);
+  // Each reads as years asked of the applicant, and is not. A pattern that misses one more like them may cost the job its
+  // place in the order, never its place in the list.
+  test.each([
+    ["With 12 years of experience in the Saudi market, Acme is a leading contractor. No experience needed."],
+    ["You will work with a team of engineers with over 10 years of experience."],
+    ["Experience: 5 years maximum."],
+    ["You don't need 5 years of experience to apply."],
+    ["شركة رائدة بخبرة تزيد عن 10 سنوات في مجال المقاولات."],
+    ["خبرة لا تتجاوز 5 سنوات."],
+  ])("read wrongly hide nothing: %p", (text) => {
+    for (const ai of [{}, AI]) {
+      const store = open(":memory:");
+      const p = prefs({ ...ai, maxYearsAsked: 0 });
+      const id = add(store, text);
+      syncVerdicts(store, p);
+      expect(where(store, id)).toEqual({ group: "scoring" in ai ? "unscored" : "main" });
+      score(store, id, 70);
+      expect(where(store, id)).toEqual({ group: "main" });
+      agrees(store, p);
+    }
   });
 
   test.each([[1, "main"], ["not_stated", "main"], [6, "set_aside"]] as const)("give way to the AI's once it has read them: %p", (read, group) => {
@@ -79,19 +80,13 @@ describe("the years a posting's words ask for, before an AI reads it", () => {
     agrees(store, prefs({ maxYearsAsked: 2 }));
   });
 
-  test("stand for a score whose AI was never asked for them", () => {
+  test("put a job scored before the AI was asked for years below the ones at the person's level", () => {
     const store = open(":memory:");
-    const id = add(store, "Requirements: 5+ years of experience.");
-    syncVerdicts(store, prefs({ maxYearsAsked: 2 }));
-    score(store, id, 80);
-    expect(where(store, id)).toMatchObject({ kind: "years", asked: 5, limit: 2 });
-  });
-
-  test("do not hide a title that is off target for another reason than its own", () => {
-    const store = open(":memory:");
-    const id = add(store, "Requirements: 5+ years of experience.", "Nurse");
-    syncVerdicts(store, prefs({ maxYearsAsked: 2 }));
-    expect(where(store, id)).toMatchObject({ kind: "off_target" });
+    const [senior, junior] = [add(store, "Requirements: 5+ years of experience."), add(store, "A degree is needed.")];
+    syncVerdicts(store, prefs());
+    score(store, senior, 80);
+    score(store, junior, 50);
+    expect(inboxGroups(store).main.map((j) => j.id)).toEqual([junior, senior]);
   });
 });
 
@@ -104,6 +99,17 @@ describe("a posting for current students", () => {
     score(store, id, 61, 0);
     expect(where(store, id)).toMatchObject({ group: "set_aside", kind: "off_target", why: { code: "student_only" } });
     agrees(store, prefs({ student: false }));
+  });
+
+  test.each([
+    ["This internship is open to university students and graduates."],
+    ["Provide academic support to students enrolled in the programme."],
+    ["Teach students enrolled in our academy."],
+  ])("is not read into %p", (text) => {
+    const store = open(":memory:");
+    const id = add(store, text);
+    syncVerdicts(store, prefs({ student: false }));
+    expect(where(store, id)).toEqual({ group: "main" });
   });
 
   test.each([[true], [undefined]])("moves nothing when the answer is %p", (student) => {

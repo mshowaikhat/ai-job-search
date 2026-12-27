@@ -19,11 +19,12 @@ on methodology files tell you which of your customized files a release touched, 
 
 Tag `saudi-v1.6.0`.
 
-- **The Inbox's main list holds jobs you can get.** The app now finds the years of experience a posting asks for, in
-  English and Arabic, before the AI has read it, so a job past your limit no longer waits at the top. A job for current
-  students is set aside when you said you are not one, whatever its score. If you look for an intern or entry-level job,
-  jobs for fresh graduates, or that ask for a year at most, move from Lower matches to the main list unless their match
-  is poor. While an AI is chosen, jobs it has not read yet are listed under "Not read by the AI yet", below the matches.
+- **The jobs you can get come first.** If you look for an intern or entry-level job, jobs for fresh graduates, or that
+  ask for a year at most, move from Lower matches to the main list unless their match is poor. The app also finds the
+  years of experience a posting asks for, in English and Arabic, before the AI has read it, and lists a job past your
+  limit last. That reading only orders the list. A job is set aside for its years only once the AI has read them, so a
+  misread sentence never hides one. A job for current students is set aside when you said you are not one, whatever its
+  score. While an AI is chosen, jobs it has not read yet are listed under "Not read by the AI yet", below the matches.
   Jobs you saved or brought back stay where you put them.
 - **Only the app's own pages can use the app (security fix).** The app runs on your computer and always refused other
   computers. It did not check which web page a request came from, so in every version before this one a website open in

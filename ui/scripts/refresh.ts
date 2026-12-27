@@ -23,7 +23,7 @@
 // nothing; a check run without --notify is the user's own and always runs. Only
 // the scheduled run leaves some browser-read companies for its next run
 // (server/rotation.ts); the user's own reads every followed company.
-import { recordLook } from "../server/db/index.ts";
+import { noteLook } from "../server/db/index.ts";
 import { savePictures } from "../server/pictures.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -138,7 +138,7 @@ async function main(): Promise<void> {
   // A stored LinkedIn page the check's cards showed is another company's is replaced (run.ts learnLinkedInPages).
   if (plan.linkedinPages) for (const line of learnLinkedInPages(ws, plan.linkedinPages)) log(line);
   // What the check found is known to /scrape and /rank too, through upstream's own writer.
-  if (reports.some((r) => r.outcome === "ok")) recordLook(store, startedAt);
+  if (reports.some((r) => r.outcome === "ok")) noteLook(store, startedAt);
   const shared = await shareFound(ws.repo, scrapeEntries(store));
   if ("added" in shared) log(`seen_jobs.json: ${shared.added} added`);
   else if (!shared.error.startsWith("no ")) log(`seen_jobs.json: not written: ${shared.error}`);
