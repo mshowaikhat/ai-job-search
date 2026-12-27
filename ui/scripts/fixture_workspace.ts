@@ -32,7 +32,8 @@ import type { Source } from "../server/refresh.ts";
 import type { EmploymentType } from "../server/choices.ts";
 import { markerPath, type SetupMarker } from "../server/setup_marker.ts";
 import { workspace, type Workspace } from "../server/workspace.ts";
-import { csvSafe, TRACKER_HEADER } from "./tracker_write.ts";
+import { csvSafe } from "../server/tracker.ts";
+import { TRACKER_HEADER } from "./tracker_write.ts";
 
 export const FIXTURE_COMPANY = { name: "Example Co", careers_url: "https://jobs.example.com/careers" };
 

@@ -1514,7 +1514,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
   // What every change sends along: the item as the page showed it, so one changed elsewhere since is refused.
   const shown = (c: Context, sent: unknown): RowRef => {
-    const ref = { key: c.req.param("key")!, company: field(sent, "company"), role: field(sent, "role"), from: field(sent, "from") };
+    // `source` tells two openings of one company and title apart; a client that leaves it out is not checked on it.
+    const source = (sent as { source?: unknown } | null)?.source;
+    const ref: RowRef = {
+      key: c.req.param("key")!, company: field(sent, "company"), role: field(sent, "role"), from: field(sent, "from"),
+      ...(source === null || typeof source === "string" ? { source } : {}),
+    };
     if (!ref.role || !ref.from) throw new Refused("bad_request", 'send { "company", "role", "from" } as the Tracker showed the item', 400);
     return ref;
   };

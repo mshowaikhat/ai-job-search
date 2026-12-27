@@ -193,6 +193,13 @@ class HtmlReportScriptTests(unittest.TestCase):
         self.assertNotIn("<img src=x", html)
         self.assertIn("x&#x27; onmouseover=&#x27;alert(1)&#x27; &quot; onfocus=", html)
 
+    def test_two_openings_with_one_company_and_role_are_two_applications(self):
+        html, summary = self.render([self.row("Acme", "Internship", "applied", "https://jobs.example.com/1"),
+                                     self.row("Acme", "Internship", "rejected", "https://jobs.example.com/2")])
+        self.assertIn("sent 2, drafted 0, active 1,", summary)
+        self.assertIn("https://jobs.example.com/1", html)
+        self.assertIn("https://jobs.example.com/2", html)
+
     def test_empty_cells_do_not_print_none_and_the_rate_reading_is_stated(self):
         row = self.row("Acme", "Dev", "ghosted")
         row[self.HEADER.index("sector")] = ""

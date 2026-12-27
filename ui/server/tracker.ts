@@ -2,6 +2,7 @@
 // cached. Its one writer is scripts/tracker_write.ts.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { certainKey, cleanUrl } from "./dedup.ts";
 
 // The Tracker's stages, in the order a job goes through them. `saved` is a job kept from the Inbox with no application
 // started (it lives in the jobs DB); the rest are the tracker CSV's statuses, `ended` standing for every way one ends.
@@ -71,6 +72,10 @@ export function columnIndex(table: TrackerTable, name: string): number {
   return i;
 }
 
+// No tracker writer quotes a field and no reader unquotes one, so a comma, a
+// double quote or a line break would shift or split the row (gmail-sync.md Step 7a).
+export const csvSafe = (text: string) => text.replace(/\r\n|\r|\n/g, " ").replace(/[,"]/g, "").trim();
+
 export const canonicalStatus = (status: string) => status.trim().toLowerCase().replace(/\s+/g, "_");
 
 export function stageOf(status: string): Stage {
@@ -117,8 +122,11 @@ export function historyOf(notes: string): HistoryEntry[] {
 
 export function readApplications(repo: string): Application[] {
   const path = trackerPath(repo);
-  if (!existsSync(path)) return [];
-  const table = parseTracker(readFileSync(path, "utf8"));
+  return existsSync(path) ? applicationsIn(readFileSync(path, "utf8")) : [];
+}
+
+function applicationsIn(text: string): Application[] {
+  const table = parseTracker(text);
   if (table.rows.length === 0) return [];
   const [company, role, status] = [columnIndex(table, "company"), columnIndex(table, "role"), columnIndex(table, "status")];
   const cell = (row: string[], name: string) => {
@@ -152,3 +160,59 @@ export function readApplications(repo: string): Application[] {
   });
   return out;
 }
+
+// What a line is matched to a job by. `keys` are the job's links and those of the copies merged into it, each as
+// linkKeys gives it; `status` is null once the job's application lives in the file.
+export type LineJob = { id: string; keys: string[]; company: string | null; title: string; status: string | null };
+
+// A posting's link as the file holds it, by the board's own id for the posting and by the cleaned URL. Empty for a
+// link that does not parse, which counts as no link.
+export function linkKeys(link: string): string[] {
+  try {
+    const url = csvSafe(link);
+    return [certainKey({ url }), `url:${cleanUrl(url)}`];
+  } catch {
+    return [];
+  }
+}
+
+// Open as /outcome defines it: every status but the final ones.
+export const isOpen = (row: Application) => !(ENDINGS as readonly string[]).includes(row.status);
+
+const nameOf = (company: string | null, title: string) => `${csvSafe(company ?? "")}\n${csvSafe(title)}`.toLowerCase();
+
+// The job each line is about, by the line's key. A line with a link is the job with that link and no other. One
+// without is a job with its company and title, and an open one belongs to one job only: the first in `jobs` that no
+// other open line is about.
+export function jobsOfLines<J extends LineJob>(rows: readonly Application[], jobs: readonly J[]): Map<string, J> {
+  const index = (keysOf: (job: J) => readonly string[]) => {
+    const by = new Map<string, J[]>();
+    for (const job of jobs) for (const key of new Set(keysOf(job))) by.set(key, [...(by.get(key) ?? []), job]);
+    return by;
+  };
+  const byLink = index((j) => j.keys);
+  const byName = index((j) => [nameOf(j.company, j.title)]);
+  const taken = new Set<J>();
+  const found = new Map<string, J>();
+  const lines = rows.map((row) => ({ row, open: isOpen(row), links: linkKeys(row.source ?? "") }));
+  const turn = (l: (typeof lines)[number]) => (l.open ? 0 : 2) + (l.links.length ? 0 : 1);
+  for (const { row, open, links } of lines.sort((a, b) => turn(a) - turn(b))) {
+    const named = byName.get(nameOf(row.company, row.role)) ?? [];
+    const about = links.length ? [...new Set(links.flatMap((key) => byLink.get(key) ?? []))] : named;
+    // Several jobs read from one page share its link.
+    const free = about.filter((j) => !taken.has(j));
+    const job = free.find((j) => named.includes(j)) ?? free[0] ?? (open && !links.length ? undefined : about[0]);
+    if (!job) continue;
+    found.set(row.key, job);
+    if (open) taken.add(job);
+  }
+  return found;
+}
+
+// Says of a tracker file's text whether it has an open line about the job `id`.
+export const listsJob = (jobs: readonly LineJob[], id: string) => (text: string | null): boolean => {
+  if (text === null) return false;
+  const rows = applicationsIn(text);
+  const about = jobsOfLines(rows, jobs);
+  return rows.some((row) => isOpen(row) && about.get(row.key)?.id === id);
+};
