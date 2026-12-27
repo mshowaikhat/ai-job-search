@@ -3,7 +3,7 @@
 // is read. The corpus is a person's own data, so it lives outside the repository (LINKEDIN_CORPUS); this file holds
 // only its shape, the loader and the builder.
 //
-//   bun scripts/linkedin_corpus.ts --profile <profile folder> [--db <copy of its jobs.db>] --out <corpus folder>
+//   bun scripts/linkedin_corpus.ts --profile <profile folder> [--db <its jobs.db, or a whole copy>] --out <corpus folder>
 //
 // The preferences are copied without `scoring`: the harness never scores, and a runtime this copy of the app does not
 // know would stop it loading them. A company's careers jobs are capped at CAREERS_JOBS: the harness counts LinkedIn

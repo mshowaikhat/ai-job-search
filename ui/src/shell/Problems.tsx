@@ -1,5 +1,5 @@
 import { failureWhat } from "../../server/discover/failure.ts";
-import { causeOf, lastLine } from "../../server/scoring/cause.ts";
+import { lastLine } from "../../server/scoring/cause.ts";
 import type { Failure } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -57,7 +57,6 @@ export function Problems({ failures, open, onOpenChange, onLook, onScore }: {
                 {t("cause.said", { said: lastLine(scoring.error) })}
               </p>
             )}
-            {scoring.problem === "failed" && causeOf(scoring.error) === "signed_out" && <p className="problem-body">{t("problems.signedOut")}</p>}
           </li>
         )}
       </ul>

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createApi, type LiveEvent, type Status } from "../server/api.ts";
 import { open } from "../server/db/index.ts";
 import { workElsewhere } from "../server/elsewhere.ts";
+import { watchWorkspace } from "../server/watch.ts";
 import { fakeDeps, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { counted, message } from "../src/lib/i18n.tsx";
 import { findView, offersReadAgain, type Words } from "../src/shell/findStatus.ts";
@@ -91,6 +92,32 @@ test("a program that dies in the middle stops showing by itself, with nothing as
   await p.die();
   expect(await heard).toEqual({ type: "elsewhere", elsewhere: null });
   expect((await s.line()).busy).toBe(false);
+}, 15_000);
+
+test("the page hears of another program's writes at once, while that program still has the file open", async () => {
+  const s = served();
+  const p = await program(s.ws.db);
+  await s.line();
+  let changed = 0;
+  let resume = () => {};
+  const stop = watchWorkspace(s.ws, (what) => {
+    if (what.includes("jobs")) (changed++, resume());
+  });
+  cleanups.push(stop);
+  await Bun.sleep(500);
+  for (const step of ["read linkedin-search", "read company:Example Co", "read-done company:Example Co"]) {
+    const before = changed;
+    const heard = new Promise<void>((done) => (resume = done));
+    await p.step(step);
+    await Promise.race([heard, Bun.sleep(2000)]);
+    expect(changed).toBeGreaterThan(before);
+    await Bun.sleep(400);
+  }
+  // Reading the file is no change to it: a page that reads again on each change would never stop.
+  const before = changed;
+  await s.line();
+  await Bun.sleep(600);
+  expect(changed).toBe(before);
 }, 15_000);
 
 describe("what is not work going on", () => {

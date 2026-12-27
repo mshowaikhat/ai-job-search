@@ -647,6 +647,12 @@ const STATES: Record<string, Def> = {
     ready: `${ROWS}&&document.querySelector('.list-note[data-tone=error]')`,
     steps: () => [openRow("Business Intelligence Developer"), waitFor("document.querySelector('.score-said')")],
   },
+  // The same, known as a check begins: the search goes on and the list says its jobs get no score.
+  "inbox-looking-signed-out": {
+    kind: "lookingSignedOut",
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&document.querySelector('.list-note[data-tone=error]')&&/LinkedIn/.test(document.querySelector('p.status')?.textContent??'')`,
+  },
   // A check that found three jobs: the bar says how many reached the list, and where the others went.
   "inbox-found": {
     kind: "found",

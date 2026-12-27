@@ -63,6 +63,8 @@ import { liveTranslator, translatePosting, type TranslateOutcome, type Translato
 import { judgeOnce, liveJudge, type DoorJudge } from "./discover/judge.ts";
 import { describeJudging, judgeTitles, liveTitleJudge, type TitleJudge } from "./titles/judge.ts";
 import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type Told, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
+import { causeOf } from "./scoring/cause.ts";
+import { signIn, SIGNED_OUT, SIGNED_OUT_LINE, type SignIn } from "./scoring/signin.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -283,6 +285,9 @@ export interface ApiDeps {
   models(runtime: Runtime): Promise<ModelOption[] | null>;
   // Which scoring runtimes this computer has.
   installed(): Record<Runtime, boolean>;
+  // Whether the AI program that scores is signed in, asked beside a check's sources (scoring/signin.ts); a fake in tests,
+  // which must never start a CLI.
+  signIn(runtime: Runtime): Promise<SignIn>;
   // What the toast, the Updates row and its "Check for updates" rest on: the newest public release, the newest one this
   // copy has, how far behind it is and whether it has local changes. Fakes in tests, which must never reach GitHub or a
   // git folder.
@@ -353,6 +358,7 @@ export const liveDeps: ApiDeps = {
   },
   models: listModelsLive,
   installed: () => Object.fromEntries(RUNTIMES.map((r) => [r, isInstalled(r)])) as Record<Runtime, boolean>,
+  signIn: (runtime) => signIn(runtime),
   updates: liveLookup(join(UI_DIR, "..")),
   score,
   propose: liveProposer(),
@@ -697,6 +703,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     });
     setStage("checking");
     const started = refresh!;
+    if (plan.prefs.scoring && autoScoring(plan.prefs.scoring).on) void askSignIn(plan.prefs.scoring.runtime, started.id);
     runAll(plan, lang, days, only).catch((err: unknown) => {
       // What the check stored stays; the line must not say it is still going.
       const error = err instanceof Error ? err.message : String(err);
@@ -704,6 +711,17 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       if (refresh!.id === started.id && beforeScoring()) finishCycle({ ok: false, error, scored: 0, problem: null });
     });
     return started;
+  }
+
+  // What the AI program said of its sign-in when check `check` began. It counts until that check comes to its scoring step,
+  // which then says for itself (failures).
+  let signedIn: { check: number; said: SignIn } = { check: 0, said: "unknown" };
+  async function askSignIn(runtime: Runtime, check: number) {
+    const said = await deps.signIn(runtime).catch((): SignIn => "unknown");
+    if (closed || refresh?.id !== check || !beforeScoring() || said === "unknown") return;
+    signedIn = { check, said };
+    if (said === "out") console.log(SIGNED_OUT_LINE);
+    publish({ type: "changed", what: [] });
   }
 
   // The companies that joined the check under way (startRefresh), each read by a plan of its own beside the check's.
@@ -1231,7 +1249,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (ended?.outcome === "error" && ended.problem === "not_installed" && !list.some((f) => f.kind === "scoring")) {
       list.push({ kind: "scoring", at: ended.at, problem: ended.problem, error: ended.error });
     }
-    return list;
+    if (!refresh || signedIn.check !== refresh.id || !beforeScoring()) return list;
+    // Signed out is known before the check scores anything, and a sign-in made since ends an older "signed out".
+    if (signedIn.said === "in") return list.filter((f) => f.kind !== "scoring" || causeOf(f.error) !== "signed_out");
+    return [...list.filter((f) => f.kind !== "scoring"), { kind: "scoring", at: refresh.startedAt, problem: "failed", error: SIGNED_OUT }];
   };
 
   // Never waits on Task Scheduler: the schedule is the last answer read in the background.
