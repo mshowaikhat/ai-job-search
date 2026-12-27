@@ -1,9 +1,12 @@
-// bun scripts/setup_apply.ts [--answers <file>] [--root <dir>] [--finish] [--open] [--no-system]
+// bun scripts/setup_apply.ts [--section <id>] [--answers <file>] [--root <dir>] [--finish] [--open] [--no-system]
 //
 // Writes every file the app reads from the answers /setup collected, so the agent never edits them by hand.
 // The answers file (default <root>/profile/setup-answers.json) is one JSON object keyed by the question ids in
-// setup_questions.ts; /setup adds each answer as it is given and runs this again. Every run converges: an answer
-// already written changes nothing, and a second run with the same answers writes nothing.
+// setup_questions.ts; /setup adds each answer as it is given and runs this again. An answer is applied once: this takes
+// it out of the file when it is written, so the file only ever holds what is still to do, and what the person changes
+// afterwards, in the app or by /apply, stays until they answer again. What stays in the file is an answer that could not
+// be applied, and, until setup finishes, the facts, place and goals that later drafts are filled from (they only fill
+// placeholders). --section applies one answer and leaves the rest of the file alone.
 //
 //   preferences  profile/preferences.json, checked with the app's own parser before it is written
 //   companies    profile/followed_companies.json; every company the user named is followed or reported by name
@@ -32,7 +35,7 @@ import { markerPath, readMarker, type SetupMarker } from "../server/setup_marker
 import { canonicalPlace } from "../server/text.ts";
 import { workspace } from "../server/workspace.ts";
 import { parseCli } from "./args.ts";
-import { fillProfile, unsupported, type Facts } from "./profile_facts.ts";
+import { fillProfile, stripSetupComments, unsupported, type Facts } from "./profile_facts.ts";
 import { claudeSignIn } from "./setup_checks.ts";
 import { QUESTION_IDS, type QuestionId } from "./setup_questions.ts";
 
@@ -325,6 +328,8 @@ const CADENCE_WORDS: Record<string, string> = {
 export interface Report {
   done: string[];
   problems: string[];
+  // The answers a later run still needs: what could not be applied, and, until setup finishes, what fills the profile.
+  left: Answers;
 }
 
 export interface Options {
@@ -334,9 +339,11 @@ export interface Options {
   // Whether Claude Code is signed in; the real check is `claude auth status`. Only asked when the answers choose Claude
   // Code for scoring, and by default only when system steps are on.
   signIn?: () => { ok: boolean; message: string };
+  // The one question this run asked about; nothing that waits from an earlier run is applied then.
+  section?: QuestionId;
 }
 
-export async function apply(repo: string, given: Answers, { finish = false, open = false, system = true, signIn }: Options = {}): Promise<Report> {
+export async function apply(repo: string, given: Answers, { finish = false, open = false, system = true, signIn, section }: Options = {}): Promise<Report> {
   const ws = workspace(repo);
   const done: string[] = [];
   const problems: string[] = [];
@@ -345,11 +352,23 @@ export async function apply(repo: string, given: Answers, { finish = false, open
   const path = markerPath(ws);
   const before: SetupMarker = readMarker(path) ?? { version: 1, answered: [] };
 
+  let current: Obj = {};
+  if (existsSync(ws.prefs)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(ws.prefs, "utf8").replace(/^﻿/, ""));
+      current = isObject(parsed) ? parsed : {};
+    } catch (err) {
+      return { done, problems: [`${rel(ws.prefs)} is not valid JSON (${(err as Error).message}); nothing was written`], left: given };
+    }
+  }
+
   // Scoring with Claude Code is switched on only when Claude Code is signed in: otherwise every score would fail with
   // "Not logged in" and the user would not know why. Until then the choice waits in the marker, and the first run that
-  // finds Claude Code signed in switches it on. A new scoring answer replaces a waiting one.
+  // finds Claude Code signed in switches it on. A new scoring answer replaces a waiting one, and so does another choice
+  // made in the app since: `scoringWas` is the scoring the preferences held when the wait began.
   let answers = given;
-  const waitingScoring = answers.scoring === undefined ? (before.pending?.scoring as Answers["scoring"]) : undefined;
+  const overtaken = isObject(current.scoring) && JSON.stringify(current.scoring) !== JSON.stringify(before.pending?.scoringWas);
+  const waitingScoring = answers.scoring === undefined && !section && !overtaken ? (before.pending?.scoring as Answers["scoring"]) : undefined;
   const chosen = waitingScoring ?? answers.scoring;
   let scoringWaits = false;
   if (chosen?.runtime === "claude") {
@@ -365,24 +384,17 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     }
   }
 
-  // Preferences first: the schedule installs from them.
-  let current: Obj = {};
-  if (existsSync(ws.prefs)) {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(ws.prefs, "utf8").replace(/^﻿/, ""));
-      current = isObject(parsed) ? parsed : {};
-    } catch (err) {
-      return { done, problems: [`${rel(ws.prefs)} is not valid JSON (${(err as Error).message}); nothing was written`] };
-    }
-  }
-  // An answer on scoring after checks given before any AI was chosen waits in the marker until one is.
-  const waiting = before.pending?.scheduledScoring as Answers["scheduledScoring"];
+  // Preferences first: the schedule installs from them. An answer on scoring after checks given before any AI was
+  // chosen waits in the marker until one is.
+  const waiting = isObject(current.scoring) ? undefined : (before.pending?.scheduledScoring as Answers["scheduledScoring"]);
   const prefs = preferencesFrom(current, answers.scoring && !answers.scheduledScoring && waiting ? { ...answers, scheduledScoring: waiting } : answers);
-  if (prefs.errors.length) return { done, problems: prefs.errors.map((e) => `preferences: ${e}; nothing was written`) };
+  if (prefs.errors.length) return { done, problems: prefs.errors.map((e) => `preferences: ${e}; nothing was written`), left: given };
   done.push(writeIfChanged(ws.prefs, json(prefs.raw)) ? `Saved your choices in ${rel(ws.prefs)}.` : `${rel(ws.prefs)} already holds these choices.`);
   if (prefs.pending.scheduledScoring) done.push("Your answer on scoring after each check applies once you choose an AI for scoring.");
 
+  const left: Answers = {};
   if (answers.companies) {
+    const failed: Companies["follow"] = [];
     const { follow, notFollowed, interest = [] } = answers.companies;
     const added: string[] = [];
     const addedOnLinkedIn: string[] = [];
@@ -401,18 +413,23 @@ export async function apply(repo: string, given: Answers, { finish = false, open
         if ("linkedinOnly" in c) {
           if (!linkedinOn) {
             problems.push(`${c.name} was not followed: with no careers page it can only be followed on LinkedIn, and LinkedIn is not on with the search of followed companies. Turn that on (/setup --section linkedin), or give a careers link, or skip ${c.name}.`);
+            failed.push(c);
             continue;
           }
           const r = followCompany(ws.companies, { name: c.name, careersUrl: null, ...(c.linkedinUrl && { linkedinUrl: c.linkedinUrl }) });
-          if (!r.ok) problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
-          else (r.added ? addedOnLinkedIn : already).push(c.name);
+          if (!r.ok) {
+            problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
+            failed.push(c);
+          } else (r.added ? addedOnLinkedIn : already).push(c.name);
           continue;
         }
         // The LinkedIn page discovery saw on the site is kept even when the answer left it out.
         const page = c.linkedinUrl ?? c.found?.linkedin;
         const r = followCompany(ws.companies, { name: c.name, careersUrl: c.careersUrl, ...(page && { linkedinUrl: page }) });
-        if (!r.ok) problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
-        else {
+        if (!r.ok) {
+          problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
+          failed.push(c);
+        } else {
           (r.added ? added : already).push(c.name);
           const method = c.found?.method;
           // What was found is stored when it is the page being followed, or, with no job list, the doors it showed.
@@ -434,6 +451,10 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     } finally {
       store?.db.close();
     }
+    if (failed.length) {
+      const waits = (list: Companies["follow"]) => list.filter((c) => failed.includes(c));
+      left.companies = { named: failed.map((c) => c.named ?? c.name), follow: waits(follow), ...(waits(interest).length && { interest: waits(interest) as Companies["interest"] }), notFollowed: [] };
+    }
     if (added.length) done.push(`Now following: ${added.join(", ")}.`);
     if (addedOnLinkedIn.length) done.push(`Now following on LinkedIn only, since they have no careers page: ${addedOnLinkedIn.join(", ")}.`);
     if (already.length) done.push(`Already following: ${already.join(", ")}.`);
@@ -451,6 +472,8 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     const written: string[] = [];
     const same: string[] = [];
     const { files = {}, facts, sources = [] } = answers.profile;
+    const problemsBefore = problems.length;
+    const failedDrafts: Record<string, string> = {};
     const fromAnswers = { cvLocation: answers.cvLocation, careerGoals: answers.careerGoals };
     // Each file's text as written, with its template, whose own lines are never the user's claims.
     const texts = new Map<string, { text: string; template: string }>();
@@ -476,11 +499,19 @@ export async function apply(repo: string, given: Answers, { finish = false, open
       }
       if (from && !existsSync(from)) {
         problems.push(`the draft for ${listed} is missing: ${rel(from)}`);
+        failedDrafts[listed] = draft!;
         continue;
       }
       try {
         // The text the fields are filled into: the draft, else the private copy as it is, else the template.
         const base = from ? lf(readFileSync(from, "utf8")).replace(/\n/g, eol) : existsSync(copy) ? readFileSync(copy, "utf8") : template;
+        // Once setup has finished, a section in the profile that a draft lacks was added since, not taken out by the user.
+        const lost = from && before.completedAt && existsSync(copy) ? sectionsMissing(readFileSync(copy, "utf8"), base) : [];
+        if (lost.length) {
+          problems.push(`the draft for ${listed} leaves out ${lost.join(", ")}, which ${rel(copy)} has, so it was not written. Add it to the draft; if the user wants it gone, take it out of ${rel(copy)} first.`);
+          failedDrafts[listed] = draft!;
+          continue;
+        }
         // A draft is the last word on its file, and so is the text once setup finishes: an optional section still all
         // placeholders then goes.
         const text = fillProfile(listed, base, facts ?? {}, fromAnswers, { final: !!from || finish || !!before.completedAt });
@@ -496,6 +527,7 @@ export async function apply(repo: string, given: Answers, { finish = false, open
         }
       } catch (err) {
         problems.push((err as Error).message);
+        if (draft !== null) failedDrafts[listed] = draft;
       }
     }
     if (written.length) done.push(`Wrote your private profile files under ${OVERLAY.root}/: ${written.join(", ")}.`);
@@ -526,9 +558,11 @@ export async function apply(repo: string, given: Answers, { finish = false, open
       if (protect.ok) done.push("Privacy protection is on: git will not commit your profile.");
       else problems.push(`privacy protection failed: ${protect.out}`);
     }
+    if (problems.length > problemsBefore) left.profile = { ...answers.profile, files: failedDrafts };
   }
 
   const schedule = answers.schedule;
+  const problemsBeforeSystem = problems.length;
   if (schedule) {
     const words = schedule === "off" ? "" : `${CADENCE_WORDS[schedule.cadence]} at ${schedule.time}, ${schedule.notify ? "with a notification when a new job fits" : "silently"}`;
     const args = ["schedule", schedule === "off" ? "remove" : "install", ...(repo === resolve(UI_DIR, "..") ? [] : ["--root", repo])];
@@ -544,6 +578,9 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     }
   }
 
+  // A step on this computer that failed keeps setup from finishing, so it is tried again until setup has finished.
+  if (schedule && !before.completedAt && problems.length > problemsBeforeSystem) left.schedule = schedule;
+
   if (answers.shortcut !== undefined) {
     const verb = answers.shortcut ? "install" : "remove";
     if (!system) done.push(`Would ${answers.shortcut ? "create" : "remove"} the desktop shortcut (skipped: --no-system).`);
@@ -551,6 +588,7 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     else {
       const r = run(powershell("shortcut.ps1", [verb]), repo);
       (r.ok ? done : problems).push(r.out);
+      if (!r.ok && !before.completedAt) left.shortcut = answers.shortcut;
     }
   }
 
@@ -559,8 +597,14 @@ export async function apply(repo: string, given: Answers, { finish = false, open
   const answered = [...before.answered, ...QUESTION_IDS.filter((id) => (id in answers || (id === "scoring" && scoringWaits)) && !before.answered.includes(id))];
   const pending: Obj = { ...before.pending, ...prefs.pending };
   if (isObject(prefs.raw.scoring) && "auto" in (prefs.raw.scoring as Obj)) delete pending.scheduledScoring;
-  if (scoringWaits) pending.scoring = chosen;
-  else if (answers.scoring !== undefined) delete pending.scoring;
+  if (scoringWaits) {
+    pending.scoring = chosen;
+    if (isObject(prefs.raw.scoring)) pending.scoringWas = prefs.raw.scoring;
+    else delete pending.scoringWas;
+  } else if (answers.scoring !== undefined || overtaken) {
+    delete pending.scoring;
+    delete pending.scoringWas;
+  }
   const missing = QUESTION_IDS.filter((id) => !answered.includes(id));
   if (finish && missing.length) problems.push(`setup is not complete: still to ask ${missing.join(", ")}`);
   // The companies left out stay on record for "What's new", minus any this answer follows or reports again.
@@ -571,12 +615,18 @@ export async function apply(repo: string, given: Answers, { finish = false, open
   const marker: SetupMarker = {
     version: 1,
     answered,
+    answersTaken: true,
     ...((answers.language ?? before.language) && { language: answers.language ?? before.language }),
     ...(Object.keys(pending).length && { pending }),
     ...(notFollowed && { notFollowed }),
     ...((before.completedAt || (finish && !missing.length && !problems.length)) && { completedAt: before.completedAt ?? new Date().toISOString() }),
   };
   writeIfChanged(path, json(marker));
+  if (!marker.completedAt) {
+    if (answers.profile?.facts || answers.profile?.sources) left.profile ??= { facts: answers.profile.facts, sources: answers.profile.sources };
+    if (answers.cvLocation !== undefined) left.cvLocation = answers.cvLocation;
+    if (answers.careerGoals) left.careerGoals = answers.careerGoals;
+  }
   // The drafts were only the way into the private profile copies; once setup finishes cleanly they are leftovers.
   const drafts = join(repo, OVERLAY.root, "drafts");
   if (marker.completedAt && finish && !problems.length && existsSync(drafts)) {
@@ -594,12 +644,40 @@ export async function apply(repo: string, given: Answers, { finish = false, open
       (r.ok ? done : problems).push(r.out);
     }
   }
-  return { done, problems };
+  return { done, problems, left };
 }
 
-const USAGE = `usage: bun scripts/setup_apply.ts [--answers <file>] [--root <dir>] [--finish] [--open] [--no-system]
+// The "## " headings with something under them that `text` has and `draft` does not.
+function sectionsMissing(text: string, draft: string): string[] {
+  const parts = (t: string) => stripSetupComments(lf(t)).split(/^## /m).slice(1).map((p) => ({ title: p.split("\n")[0]!.trim(), body: p.split("\n").slice(1).join("\n") }));
+  const kept = new Set(parts(draft).map((p) => p.title.toLowerCase()));
+  return parts(text).filter((p) => p.body.trim() && !placeholdersIn(p.body).length && !kept.has(p.title.toLowerCase())).map((p) => p.title);
+}
 
-Writes every file the app reads from the answers /setup collected (default <root>/profile/setup-answers.json).
+// Older versions left every answer in the file, so what it holds may be from any earlier run and cannot be told from an
+// answer given now. Once, those answers are set aside, unread, for the agent to write the ones given now.
+function setAsideOld(file: string, raw: Obj, ws: ReturnType<typeof workspace>): string[] {
+  const path = markerPath(ws);
+  const marker = readMarker(path);
+  if (!marker || marker.answersTaken) return [];
+  // While setup is under way, what fills the profile's placeholders stays.
+  const fills = marker.completedAt ? [] : ["cvLocation", "careerGoals", "profile"];
+  const old = marker.answered.filter((id) => id in raw && !fills.includes(id));
+  if (old.length) {
+    writeIfChanged(join(dirname(file), "setup-answers.old.json"), json(raw));
+    const rest = Object.fromEntries(Object.entries(raw).filter(([id]) => !old.includes(id)));
+    if (isObject(rest.profile) && marker.answered.includes("profile")) delete (rest.profile as Obj).files;
+    writeIfChanged(file, json(rest));
+  }
+  writeIfChanged(path, json({ ...marker, answersTaken: true }));
+  return old;
+}
+
+const USAGE = `usage: bun scripts/setup_apply.ts [--section <id>] [--answers <file>] [--root <dir>] [--finish] [--open] [--no-system]
+
+Writes every file the app reads from the answers /setup collected (default <root>/profile/setup-answers.json), and takes
+each answer out of that file once it is applied.
+  --section    apply this one answer only (a question id, such as companies)
   --finish     mark setup complete; refused while a question is unanswered
   --open       then start the app and open the Inbox
   --no-system  skip the scheduled task, the shortcut and --open, and say what they would have done`;
@@ -607,25 +685,46 @@ Writes every file the app reads from the answers /setup collected (default <root
 async function main(): Promise<void> {
   const { values } = parseCli(USAGE, {
     options: {
-      answers: { type: "string" }, root: { type: "string" }, finish: { type: "boolean", default: false },
+      section: { type: "string" }, answers: { type: "string" }, root: { type: "string" }, finish: { type: "boolean", default: false },
       open: { type: "boolean", default: false }, "no-system": { type: "boolean", default: false },
     },
   });
   const repo = resolve(values.root ?? join(UI_DIR, ".."));
   const file = resolve(values.answers ?? join(repo, "profile", "setup-answers.json"));
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, ""));
-  } catch (err) {
-    console.error(`cannot read the answers in ${file}: ${(err as Error).message}`);
+  const ws = workspace(repo);
+  const section = values.section as QuestionId | undefined;
+  if (section !== undefined && !QUESTION_IDS.includes(section)) {
+    console.error(`${section} is not a setup question (questions: ${QUESTION_IDS.join(", ")})`);
     process.exit(1);
   }
-  const parsed = parseAnswers(raw);
+  let raw: unknown = {};
+  // With every answer applied there is no file; before the first run, a missing one is a mistake.
+  if (existsSync(file) || values.answers || !readMarker(markerPath(ws))) {
+    try {
+      raw = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    } catch (err) {
+      console.error(`cannot read the answers in ${file}: ${(err as Error).message}`);
+      process.exit(1);
+    }
+  }
+  const old = isObject(raw) ? setAsideOld(file, raw, ws) : [];
+  if (old.length) {
+    console.error(`Nothing was changed. ${file} held answers of an earlier setup (${old.join(", ")}), and the user may have changed those choices since. They are set aside in setup-answers.old.json. Write only what the user answered now into ${file}, then run this again.`);
+    process.exit(1);
+  }
+  if (section && !(isObject(raw) && section in raw)) {
+    console.error(`Nothing was changed: ${file} has no answer for "${section}".`);
+    process.exit(1);
+  }
+  const parsed = parseAnswers(section ? { [section]: (raw as Obj)[section] } : raw);
   if (!parsed.ok) {
     console.error(`Nothing was written. Fix these answers in ${file}:\n${parsed.errors.map((e) => `  ${e}`).join("\n")}`);
     process.exit(1);
   }
-  const report = await apply(repo, parsed.answers, { finish: values.finish, open: values.open, system: !values["no-system"] });
+  const report = await apply(repo, parsed.answers, { finish: values.finish, open: values.open, system: !values["no-system"], section });
+  const waiting = { ...(section ? Object.fromEntries(Object.entries(raw as Obj).filter(([id]) => id !== section)) : {}), ...report.left };
+  if (Object.keys(waiting).length) writeIfChanged(file, json(waiting));
+  else rmSync(file, { force: true });
   for (const line of report.done) console.log(line);
   if (report.problems.length) {
     console.log(`Could not do everything:\n${report.problems.map((p) => `  ${p}`).join("\n")}`);

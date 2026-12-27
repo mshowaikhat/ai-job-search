@@ -10,6 +10,9 @@ export interface SetupMarker {
   version: 1;
   // The question ids answered so far (setup_questions.ts), in the order they were first saved.
   answered: string[];
+  // setup_apply.ts takes each answer out of the answers file once it is applied. Absent in a marker an older version
+  // wrote, whose file still holds every answer it ever got.
+  answersTaken?: true;
   // The language the user picked for the app and the setup chat.
   language?: "en" | "ar";
   // Answers the app's preferences cannot hold yet, kept so a later setup run can write them.
@@ -36,6 +39,7 @@ export function readMarker(path: string): SetupMarker | null {
   return {
     version: 1,
     answered: m.answered,
+    ...(m.answersTaken === true ? { answersTaken: true as const } : {}),
     ...(m.language === "en" || m.language === "ar" ? { language: m.language } : {}),
     ...(typeof m.pending === "object" && m.pending !== null ? { pending: m.pending } : {}),
     ...(Array.isArray(m.notFollowed) ? { notFollowed: m.notFollowed.filter((n): n is { name: string; reason: string } => typeof n?.name === "string" && typeof n.reason === "string").map(({ name, reason }) => ({ name, reason })) } : {}),
