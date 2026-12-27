@@ -248,21 +248,17 @@ type ListProps = {
   reading: boolean;
   handlers: RowHandlers;
   note: ReactNode;
-  // What heads the list, above every job: the "check again" card.
-  card: ReactNode;
-  // Only some jobs are listed for another reason than the search or the programmes filter.
-  narrowed: boolean;
   empty: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
 };
 
-export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, reading, handlers, note, card, narrowed, empty, scroller }: ListProps) {
+export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, reading, handlers, note, empty, scroller }: ListProps) {
   const { t, count } = useLang();
   const now = useNow();
   useRovingRows(scroller, selected);
   const { today, earlier } = sections(groups.main, now);
   const unread = all.main.filter((j) => !j.seen).length;
-  const searching = query.trim() !== "" || programs.only !== null || narrowed;
+  const searching = query.trim() !== "" || programs.only !== null;
   const found = groups.main.length + groups.lower.length + (aside.total ?? groups.setAside.length);
 
   // Rows stagger in once, on the first paint. After that only a row new to the list (a new job, an Undo) animates.
@@ -343,7 +339,6 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
         {note}
       </header>
       <Scroll ref={scroller} data-first={first ? "" : undefined}>
-        {card}
         {empty}
         {today.length > 0 && (
           <>

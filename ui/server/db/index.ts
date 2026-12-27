@@ -2346,24 +2346,20 @@ const RECHECK_SINCE = `(SELECT n.since FROM rechecks n WHERE n.notice = '${RECHE
 
 function startRecheck(db: Database, older: boolean): void {
   if (db.query("SELECT 1 FROM rechecks WHERE notice = ?").get(RECHECK_NOTICE)) return;
-  db.query("INSERT INTO rechecks (notice, since, answer) VALUES (?, ?, ?)").run(RECHECK_NOTICE, now(), older ? null : "never");
+  db.query("INSERT INTO rechecks (notice, since, older) VALUES (?, ?, ?)").run(RECHECK_NOTICE, now(), older ? 1 : 0);
 }
 
-export type RecheckAnswer = "later" | "never";
-export type RecheckNotice = { since: string; answer: RecheckAnswer | null; asked: Record<string, { at: string; total: number }> };
+export type RecheckNotice = { older: boolean; asked: Record<string, { at: string; total: number }> };
 export function recheckNotice({ db }: Store): RecheckNotice {
-  const row = db.query<{ since: string; answer: RecheckAnswer | null; asked: string }, [string]>("SELECT since, answer, asked FROM rechecks WHERE notice = ?").get(RECHECK_NOTICE)!;
-  return { ...row, asked: JSON.parse(row.asked) as RecheckNotice["asked"] };
-}
-export function answerRecheck({ db }: Store, answer: RecheckAnswer | null): void {
-  db.query("UPDATE rechecks SET answer = ? WHERE notice = ?").run(answer, RECHECK_NOTICE);
+  const row = db.query<{ older: number; asked: string }, [string]>("SELECT older, asked FROM rechecks WHERE notice = ?").get(RECHECK_NOTICE)!;
+  return { older: row.older === 1, asked: JSON.parse(row.asked) as RecheckNotice["asked"] };
 }
 // A group asked for again (a run that stopped half way) keeps the number it began with.
 export function askRecheck({ db }: Store, group: string, total: number): void {
   db.query("UPDATE rechecks SET asked = json_insert(asked, '$.' || ?, json_object('at', ?, 'total', ?)) WHERE notice = ?").run(group, now(), total, RECHECK_NOTICE);
 }
 
-export type RecheckJob = { id: string; hasText: boolean };
+export type RecheckJob = { id: string; title: string; company: string | null; score: number | null; hasText: boolean };
 // The listed jobs scored before the notice. `moved`: the AI called the job's place a move, which set it aside, and the
 // person's places now say it is not one, so it is back. `years`: the rest, scored before the AI was asked how many years
 // a posting asks for.
@@ -2371,7 +2367,7 @@ export function recheckJobs(store: Store): { moved: RecheckJob[]; years: Recheck
   const listed = (where: string) =>
     sorted(store, `${listedWhere()} AND x.scored_at < ${RECHECK_SINCE} AND ${where}`)
       .filter((job) => job.group !== "set_aside")
-      .map(({ row }): RecheckJob => ({ id: row.id, hasText: row.hasText === 1 }));
+      .map(({ row }): RecheckJob => ({ id: row.id, title: row.title, company: row.company, score: row.score, hasText: row.hasText === 1 }));
   return { moved: listed("sv.location = 'FAIL'"), years: listed("x.years_read = 0 AND coalesce(sv.location, '') <> 'FAIL'") };
 }
 

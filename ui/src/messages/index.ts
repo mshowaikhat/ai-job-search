@@ -4,22 +4,20 @@
 import { companies as arCompanies } from "./ar/companies.ts";
 import { inbox as arInbox } from "./ar/inbox.ts";
 import { preferences as arPreferences } from "./ar/preferences.ts";
-import { recheck as arRecheck } from "./ar/recheck.ts";
 import { settings as arSettings } from "./ar/settings.ts";
 import { shell as arShell } from "./ar/shell.ts";
 import { tracker as arTracker } from "./ar/tracker.ts";
 import { companies } from "./en/companies.ts";
 import { inbox } from "./en/inbox.ts";
 import { preferences } from "./en/preferences.ts";
-import { recheck } from "./en/recheck.ts";
 import { settings } from "./en/settings.ts";
 import { shell } from "./en/shell.ts";
 import { tracker } from "./en/tracker.ts";
 
-const en = { ...shell, ...inbox, ...tracker, ...companies, ...preferences, ...settings, ...recheck };
+const en = { ...shell, ...inbox, ...tracker, ...companies, ...preferences, ...settings };
 export type MessageKey = keyof typeof en;
 export type Messages = Record<MessageKey, string>;
 
-const ar: Messages = { ...arShell, ...arInbox, ...arTracker, ...arCompanies, ...arPreferences, ...arSettings, ...arRecheck };
+const ar: Messages = { ...arShell, ...arInbox, ...arTracker, ...arCompanies, ...arPreferences, ...arSettings };
 
 export const MESSAGES: Record<"en" | "ar", Messages> = { en, ar };

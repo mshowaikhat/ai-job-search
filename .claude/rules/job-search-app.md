@@ -14,7 +14,7 @@ Failure example: answering in Arabic "افتح Preferences" for a user whose pag
    - `bun run app places` shows the places jobs are wanted in; `places add <place>` and `places remove <place>` change them
    - `bun run app telegram` shows the public Telegram channels read for jobs; `telegram add <channel>` and `telegram remove <channel>` change them, and `telegram check <channel>` reports what a channel's posts give. After an add, read its report and sample rows; when its posts are not turning into jobs, adapt the reader by the telegram-search skill's "When a channel reads poorly" and tell the user what you changed (not: add the channel and say nothing while most of its posts give no job)
    - `bun run app check <company>` reads one company now; `bun run app why <company>` says how it is read and what to do next
-   - `bun run app recheck` lists what an older version hid or lost for the user, group by group; `recheck run <group>` checks the groups they chose again, `recheck dismiss` ends it. Ask before you run a group: some use their AI (not: run every group because the list is not empty)
+   - `bun run app recheck` lists what an older version hid or lost for the user, group by group; `recheck run <group>` checks the groups they chose again. Ask before you run a group: some use their AI (not: run every group because the list is not empty)
    - `bun run app import <company> <file>` hands the app jobs you read yourself (rule 4)
    - `bun run app queue` lists the jobs waiting for a score with the rubric the app scores by; `bun run app scores <file>` saves the scores you made by it
    - `bun run app doctor` says what works on this computer and the fix for what does not

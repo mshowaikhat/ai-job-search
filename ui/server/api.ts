@@ -11,8 +11,8 @@ import { yearsLimit } from "./choices.ts";
 import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setLinkedInOnly, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, answerRecheck, askRecheck, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, lastCheck, lastFailures, listRules, markSeen,
-  markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, recheckNotice, savedCount, scoreAttempts, scoreCost, scoringNow, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
+  addRule, askRecheck, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, lastCheck, lastFailures, listRules, markSeen,
+  markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringNow, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
   type AsideCount, type AsidePage, type InboxView, type InboxJob, type ListOrder, type RuleChange, type SkipReason, type Store,
@@ -1355,19 +1355,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     // Two programs scoring the same jobs would pay twice, so the second waits.
     if (jobs.length && (!scoring || scoring.finished) && scoringNow(db())) throw new Refused("busy", "jobs are being scored in another window; try again in a few minutes", 409);
     for (const { group } of picked) askRecheck(db(), group.id, group.count);
-    if (recheckNotice(db()).answer === "later") answerRecheck(db(), null);
     if (companies.length) startRefresh(companies, langOf(sent));
     if (jobs.length) startScoring(langOf(sent), { ids: jobs });
     return c.json<Recheck | null>(recheckOf(db(), recheckNow()), 202);
-  });
-
-  // Body: { answer: "later" | "never" | null }: "Not now", "Don't show again", or shown in the Inbox again.
-  app.post("/recheck/answer", async (c) => {
-    const sent = await body(c);
-    const answer = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).answer : undefined;
-    if (answer !== "later" && answer !== "never" && answer !== null) throw new Refused("bad_request", 'send { "answer": "later" | "never" | null }', 400);
-    answerRecheck(db(), answer);
-    return c.json<Recheck | null>(recheckOf(judged(), recheckNow()));
   });
 
   // Background work: POST starts a task (or joins the one running on the same thing) and answers at once with it; its

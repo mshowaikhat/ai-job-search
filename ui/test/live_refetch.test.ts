@@ -1,7 +1,7 @@
 // What each live event makes the page read again. A check that ends, or the whole action reaching done, must bring the
 // new jobs into the Inbox on its own: the file watcher's event can be missed, and nothing else refetches.
 import { describe, expect, test } from "bun:test";
-import { COMPANIES_KEY, HEARD_NOTHING, INBOX_KEY, RECHECK_KEY, SCORE_KEY, STATUS_KEY, staleAfter, type Heard, type RefreshRun } from "../src/lib/api.ts";
+import { COMPANIES_KEY, HEARD_NOTHING, INBOX_KEY, SCORE_KEY, STATUS_KEY, staleAfter, type Heard, type RefreshRun } from "../src/lib/api.ts";
 import type { LiveEvent } from "../server/api.ts";
 
 const AT = "2026-12-11T08:00:00.000Z";
@@ -28,7 +28,6 @@ describe("what a live event makes stale", () => {
     expect(end).toContainEqual(INBOX_KEY);
     expect(end).toContainEqual(STATUS_KEY);
     expect(end).toContainEqual(SCORE_KEY);
-    expect(end).toContainEqual(RECHECK_KEY);
     expect(end).toContainEqual(COMPANIES_KEY);
   });
 
@@ -39,7 +38,7 @@ describe("what a live event makes stale", () => {
   test("the action reaching done refetches the Inbox once, and again only after a new action", () => {
     const stale = play([activity("checking"), activity("reading"), activity("done"), activity("done"), activity("idle"), activity("checking"), activity("done")]);
     expect(stale.map((s) => s.length > 0)).toEqual([false, false, true, false, false, false, true]);
-    expect(stale[2]).toEqual([INBOX_KEY, STATUS_KEY, SCORE_KEY, RECHECK_KEY]);
+    expect(stale[2]).toEqual([INBOX_KEY, STATUS_KEY, SCORE_KEY]);
   });
 
   test("a file change, or a scoring run's end, refetches everything; progress alone refetches nothing", () => {

@@ -35,7 +35,7 @@ export type Condition =
   | { is: "needs_window_headless" }
   // At least one register-interest task (a form or a mailbox of a followed company) is still to do.
   | { is: "interest_tasks_waiting" }
-  // An earlier version hid or lost jobs of theirs, and they have not answered the app's card about it (recheck.ts).
+  // An earlier version hid or lost jobs of theirs, and some of it is still to be checked again (recheck.ts).
   | { is: "recheck_waiting" }
   // The preference `key` (a dotted path such as "tamheer" or "linkedin.followedCompanies") is not in preferences.json.
   | { is: "pref_unset"; key: string };
@@ -232,7 +232,7 @@ export interface Facts {
   needsWindow: () => string[];
   // The followed companies with a register-interest form or mailbox the person has neither marked done nor skipped.
   interestWaiting: () => string[];
-  // Whether the app has something to check again that the person has not answered.
+  // Whether the app has something to check again.
   recheckWaiting: () => boolean;
 }
 
@@ -280,7 +280,7 @@ export function loadFacts(ws: Workspace): Facts {
       try {
         syncVerdicts(store, parsed.prefs);
         const found = recheckOf(store, atRest(parsed.prefs, followed));
-        return found !== null && found.answer === null && found.groups.some((g) => g.state === "open" || g.state === "stopped");
+        return found !== null && found.groups.some((g) => g.state === "open" || g.state === "stopped");
       } finally {
         store.db.close();
       }

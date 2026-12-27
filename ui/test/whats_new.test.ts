@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sourceName } from "../server/discover/company.ts";
-import { answerRecheck, open, finishRun, markDoorDone, setCompanySource, startRun } from "../server/db/index.ts";
+import { open, finishRun, markDoorDone, setCompanySource, startRun } from "../server/db/index.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { markerPath, readMarker } from "../server/setup_marker.ts";
 import { skipInterest } from "../server/skipped.ts";
@@ -384,13 +384,13 @@ test("setup stores notFollowed even when the list is empty, so a later setup run
   expect(loadFacts(ws).notFollowed).toEqual([]);
 });
 
-test("the check-again entry is asked while an older version's mistakes wait for an answer, and not after one", () => {
+test("the check-again entry is asked while an older version's mistakes wait, and not once they were checked again", () => {
   const { ws, cleanup } = fixtureWorkspace({ updated: true, followed: [{ name: "Several Cities Co", careers_url: "https://jobs.example.com/several" }], history: { "Several Cities Co": [{ fetched: 9, removed: 2 }, { fetched: 9, removed: 2 }] } });
   try {
     const when = { is: "recheck_waiting" } as const;
     expect(holds(when, loadFacts(ws))).toBe(true);
     const store = open(ws.db, ws.repo);
-    answerRecheck(store, "later");
+    finishRun(store, startRun(store, "company:Several Cities Co"), { outcome: "ok", fetched: 9, new: 0, merged: 9, hidden: 0 });
     store.db.close();
     expect(holds(when, loadFacts(ws))).toBe(false);
   } finally {

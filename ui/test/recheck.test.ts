@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createApi, type ApiDeps } from "../server/api.ts";
 import type { Recheck, RecheckGroup } from "../server/recheck.ts";
-import { recheckNotice, open, saveScores, startScoreRun, finishScoreRun, upsertJob, setStatus, skip } from "../server/db/index.ts";
+import { open, saveScores, startScoreRun, finishScoreRun, upsertJob, setStatus, skip } from "../server/db/index.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import type { Source } from "../server/refresh.ts";
 import { fakeDeps, fixtureWorkspace, type FixtureJob, type FixtureOptions } from "../scripts/fixture_workspace.ts";
@@ -77,7 +77,8 @@ describe("what is offered", () => {
     const a = app({ inbox: MOVED, scoring: AI });
     expect((await a.group("moved"))!.count).toBe(2);
     const store = open(a.ws.db, a.ws.repo);
-    const { since } = recheckNotice(store);
+    const madeAt = (s: typeof store) => s.db.query("SELECT since FROM rechecks").all();
+    const first = madeAt(store);
     // Scored by this version, and called a move by it: not an old mistake.
     const { id } = upsertJob(store, { source: "test", url: "https://jobs.example.com/later", title: "Later Analyst", company: "Example Co", location: "Riyadh, Saudi Arabia", description: TEXT });
     const run = startScoreRun(store, { runtime: "claude", model: "fake", effort: null, lang: "en", jobs: 1 });
@@ -86,7 +87,7 @@ describe("what is offered", () => {
     store.db.close();
     expect((await a.group("moved"))!.count).toBe(2);
     const again = open(a.ws.db, a.ws.repo);
-    expect(recheckNotice(again).since).toBe(since);
+    expect(madeAt(again)).toEqual(first);
     again.db.close();
   });
 
@@ -100,7 +101,8 @@ describe("what is offered", () => {
     store.db.close();
     const moved = (await a.group("moved"))!;
     expect(moved).toMatchObject({ count: 2, left: 2, state: "open", chosen: true });
-    expect([...moved.jobs].sort()).toEqual(expected);
+    expect(moved.jobs.map((j) => j.id).sort()).toEqual(expected);
+    expect(moved.jobs.map((j) => [j.title, j.company]).sort()).toEqual([["BI Analyst", "Example Co"], ["Data Analyst", "Example Co"]]);
   });
 
   test("moved is still news with no AI chosen, and cannot be run", async () => {
@@ -196,17 +198,5 @@ describe("checking again", () => {
     const a = app({ inbox: MOVED, scoring: AI });
     expect((await a.send("POST", "/recheck/run", { groups: ["everything"] })).status).toBe(400);
     expect((await a.send("POST", "/recheck/run", { groups: [] })).status).toBe(400);
-    expect((await a.send("POST", "/recheck/answer", { answer: "maybe" })).status).toBe(400);
   });
-});
-
-test("Not now keeps it, Don't show again ends it, and both outlive a restart", async () => {
-  const a = app({ inbox: MOVED, scoring: AI });
-  expect((await a.send("POST", "/recheck/answer", { answer: "later" })).body).toMatchObject({ answer: "later" });
-  a.restart();
-  expect((await a.read())!.answer).toBe("later");
-  expect((await a.send("POST", "/recheck/answer", { answer: null })).body.answer).toBeNull();
-  expect((await a.send("POST", "/recheck/answer", { answer: "never" })).body).toBeNull();
-  a.restart();
-  expect(await a.read()).toBeNull();
 });

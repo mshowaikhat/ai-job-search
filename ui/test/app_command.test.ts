@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getJob, getScore, open, recheckNotice, scoreRuns, scoringQueue, setStatus, upsertJob } from "../server/db/index.ts";
+import { getJob, getScore, open, scoreRuns, scoringQueue, setStatus, upsertJob } from "../server/db/index.ts";
 import { BLOCK_ERROR } from "../server/discover/failure.ts";
 import { AGENT_MODEL, VERB_NAMES } from "../scripts/app.ts";
 import { fixtureWorkspace, type FixtureOptions } from "../scripts/fixture_workspace.ts";
@@ -423,14 +423,8 @@ describe("recheck", () => {
     expect(states(fake(ws.repo, "recheck", "run", "cities"))).toEqual([["cities", "done"]]);
   });
 
-  test("dismiss ends it for the app too, later keeps it, and a group it does not know is refused", () => {
+  test("a group it does not know is refused", () => {
     const ws = user(LOST);
-    expect(app(ws.repo, "recheck", "later").answer.recheck.answer).toBe("later");
     expect(app(ws.repo, "recheck", "run", "all")).toMatchObject({ status: 1, answer: { code: "bad_request" } });
-    expect(app(ws.repo, "recheck", "dismiss").answer).toMatchObject({ ok: true, recheck: null });
-    const store = open(ws.db, ws.repo);
-    expect(recheckNotice(store).answer).toBe("never");
-    store.db.close();
-    expect(app(ws.repo, "recheck").answer.recheck).toBeNull();
   });
 });

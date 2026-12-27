@@ -2,10 +2,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatePicker, DatePickerContent, DatePickerPreset, DatePickerTrigger } from "@ui-sdk/react/date-picker";
 import { CADENCES, pausedOn, RUNTIMES, type BrowserWindow, type Cadence, type Runtime } from "../../server/choices.ts";
-import { ApiError, checkChannel, answerRecheck, checkUpdate, getModels, getRecheck, modelsKey, RECHECK_KEY, saveLanguage, UPDATE_NOTICE_KEY, type SettingsView, type Status, type UpdateCheck, type UpdateNotice } from "../lib/api.ts";
+import { ApiError, checkChannel, checkUpdate, getModels, modelsKey, saveLanguage, UPDATE_NOTICE_KEY, type SettingsView, type Status, type UpdateCheck, type UpdateNotice } from "../lib/api.ts";
 import { dayAhead, formatDay, formatLongDate, formatNumber, formatTime } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { navigate } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
 import { useSettings } from "../lib/settings.ts";
 import { MODES, setMode, setTheme, THEMES, useLook } from "../lib/theme.ts";
@@ -85,7 +84,6 @@ export function Settings({ status }: { status: Status | null }) {
           <Section title={t("settings.app.title")}>
             <LookRows />
             <UpdateRow />
-            <RecheckRow />
           </Section>
         </Scroll>
       </Panel>
@@ -580,30 +578,6 @@ function LookRows() {
         />
       </Row>
     </>
-  );
-}
-
-// The way back to the "check again" card after "Not now" (inbox/RecheckCard.tsx); no row once it is ended or empty.
-function RecheckRow() {
-  const { t } = useLang();
-  const client = useQueryClient();
-  const { data } = useQuery({ queryKey: RECHECK_KEY, queryFn: getRecheck });
-  if (data?.answer !== "later") return null;
-  const show = () =>
-    void answerRecheck(null).then(
-      (next) => {
-        client.setQueryData(RECHECK_KEY, next);
-        navigate("/");
-      },
-      () => toast({ title: t("error.action"), icon: "warning-circle" }),
-    );
-  return (
-    <Row label={t("recheck.settings.label")} data-row="recheck">
-      <Button onClick={show} data-action="recheck-show">
-        {t("recheck.settings.action")}
-      </Button>
-      <p className="sheet-note">{t("recheck.settings.hint")}</p>
-    </Row>
   );
 }
 

@@ -1,10 +1,9 @@
-// "Check again": what an earlier version hid or lost for this person, shown once after the update. The Inbox's card and
-// `bun run app recheck` read the same view and write the same row (db/index.ts recheckNotice), so an answer on one side
-// holds on the other. The groups are worked out from the stored jobs and runs at every read, never copied: a group
+// "Check again": what an earlier version hid or lost for this person. The agent asks about it once after an update
+// (whats_new.json) and runs what the person chooses with `bun run app recheck`; the app's pages do not show it. The groups are worked out from the stored jobs and runs at every read, never copied: a group
 // shrinks as its jobs are scored or its companies read, by whatever way, and a run that stopped half way is what is left.
 import { yearsLimit } from "./choices.ts";
 import type { Company } from "./companies.ts";
-import { listedSince, recheckJobs, recheckNotice, savedThenRemoved, scoringPace, type RecheckAnswer, type RecheckNotice, type Store } from "./db/index.ts";
+import { listedSince, recheckJobs, recheckNotice, savedThenRemoved, scoringPace, type RecheckJob, type RecheckNotice, type Store } from "./db/index.ts";
 import { sourceName } from "./discover/company.ts";
 import type { Preferences } from "./prefs.ts";
 import { AT_ONCE } from "./refresh.ts";
@@ -23,8 +22,8 @@ type Work = {
   minutes: number | null;
 };
 export type RecheckGroup =
-  // Jobs that were set aside as needing a move and are listed again: `jobs` are their ids. Checking again scores them.
-  | ({ id: "moved"; jobs: string[] } & Work & Ai)
+  // Jobs that were set aside as needing a move and are listed again: `jobs` are they. Checking again scores them.
+  | ({ id: "moved"; jobs: Omit<RecheckJob, "hasText">[] } & Work & Ai)
   // Followed companies whose last reads saved jobs and then removed some. Checking again reads them now. `found` is how
   // many jobs of theirs the list gained since that began, and `scores` whether the new ones are scored by the AI after.
   | ({ id: "cities"; companies: string[]; found: number; scores: boolean } & Work)
@@ -33,8 +32,7 @@ export type RecheckGroup =
 // Scoring uses the person's AI. `usd` is about what it costs, null when the AI reports no price; `chosen` whether there
 // is one to score with.
 type Ai = { usd: number | null; chosen: boolean };
-export type Recheck = { answer: "later" | null; groups: RecheckGroup[] };
-export type { RecheckAnswer };
+export type Recheck = { groups: RecheckGroup[] };
 
 export type RecheckNow = {
   followed: readonly Company[];
@@ -81,7 +79,7 @@ function scored(store: Store, id: "moved" | "years", jobs: ReturnType<typeof rec
     usd: jobUsd === null ? null : jobUsd * left.length,
     chosen,
   };
-  return { group: id === "moved" ? { id, jobs: jobs.map((j) => j.id), ...work } : { id, ...work }, left };
+  return { group: id === "moved" ? { id, jobs: jobs.map(({ hasText: _, ...job }) => job), ...work } : { id, ...work }, left };
 }
 
 function cities(store: Store, asked: RecheckNotice["asked"], { followed, chosen, auto, reading }: RecheckNow): Planned | null {
@@ -107,10 +105,9 @@ function cities(store: Store, asked: RecheckNotice["asked"], { followed, chosen,
   };
 }
 
-// What the card and the command show: null when the person ended it or it has nothing for them.
+// What the command shows: null when there is nothing for this person.
 export function recheckOf(store: Store, now: RecheckNow): Recheck | null {
-  const { answer } = recheckNotice(store);
-  if (answer === "never") return null;
+  if (!recheckNotice(store).older) return null;
   const groups = planRecheck(store, now).map((p) => p.group);
-  return groups.length ? { answer, groups } : null;
+  return groups.length ? { groups } : null;
 }

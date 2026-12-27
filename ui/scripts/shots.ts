@@ -109,7 +109,6 @@ const post = async (base: string, path: string, body: unknown) => {
 
 const ROWS = "document.querySelector('li.row')";
 const SOLO = "document.querySelector('.inbox-solo')";
-const RECHECK = "document.querySelector('.recheck')";
 const TRACKED = "document.querySelector('.tracker li.row')";
 const TOAST = "document.querySelector('.toast')";
 // The toast's question once answered: its "Noted" layer is the one showing.
@@ -594,25 +593,6 @@ const STATES: Record<string, Def> = {
     steps: () => [click('[data-action="problems"]'), waitFor("document.querySelectorAll('.problems .problem').length>=1"), pause(350)],
   },
   // A Telegram job: its post's picture above the posting text; and a post that is only a picture.
-  // "Check again" after an update: the card as it first shows, only the jobs that came back, each group under way, one
-  // that stopped half way, the companies done, put off, and with nothing listed below it.
-  "inbox-recheck": { kind: "recheck", ready: `${ROWS}&&${RECHECK}` },
-  "inbox-recheck-back": { kind: "recheck", ready: `${ROWS}&&${RECHECK}`, steps: () => [click('[data-action="recheck-show"]'), waitFor("document.querySelectorAll('li.row').length===2")] },
-  "inbox-recheck-running": {
-    kind: "recheck", fresh: true, ready: `${ROWS}&&${RECHECK}`,
-    steps: () => [click('.recheck-group[data-group="moved"] input'), click('.recheck-group[data-group="cities"] input'), click('[data-action="recheck-run"]'), waitFor("document.querySelector('.recheck-group[data-state=running]')")],
-  },
-  "inbox-recheck-stopped": {
-    kind: "recheckStopped", fresh: true, before: (base, lang) => post(base, "/api/recheck/run", { groups: ["moved"], lang }),
-    ready: `${ROWS}&&document.querySelector('.recheck-group[data-state=stopped]')`,
-  },
-  "inbox-recheck-done": {
-    kind: "recheckCities", fresh: true, ready: `${ROWS}&&${RECHECK}`,
-    steps: () => [click('[data-action="recheck-run"]'), waitFor("document.querySelector('.recheck[data-stage=over]')&&document.querySelector('[data-action=find]:not([data-busy])')")],
-  },
-  "inbox-recheck-later": { kind: "recheck", fresh: true, ready: `${ROWS}&&${RECHECK}`, steps: () => [click('[data-action="recheck-later"]'), waitFor(`${TOAST}&&!${RECHECK}`)] },
-  "inbox-recheck-empty": { kind: "recheckEmpty", ready: `${SOLO}&&${RECHECK}` },
-  "settings-recheck": { kind: "recheck", fresh: true, path: "/settings", before: (base) => post(base, "/api/recheck/answer", { answer: "later" }), ready: `${SETTINGS}&&document.querySelector('[data-row=recheck]')`, steps: () => show("recheck") },
   "inbox-telegram": { kind: "telegram", ready: ROWS, steps: () => [openRow("Data Analyst - Graduate Program"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
   "inbox-telegram-picture-only": { kind: "telegram", ready: ROWS, steps: () => [openRow("Sample Graduate Jobs"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
   // A post whose apply link is on LinkedIn while LinkedIn is off: the pane says so and offers to turn it on.

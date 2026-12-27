@@ -66,7 +66,7 @@ export type FixtureOptions = {
   // A read may also say how it got its list: `{ fetched, how }`.
   // `removed` is a read that saved that many jobs more and then removed them as outside the places.
   history?: Record<string, (number | "error" | { error: string } | { fetched: number; how: ReadHow } | { fetched: number; removed: number })[]>;
-  // The files were made by an older version of the app, so this one has its "check again" card to give (recheck.ts).
+  // The files were made by an older version of the app, so this one may have something to check again (recheck.ts).
   // Absent, this version made them, as for a new user.
   updated?: boolean;
   // How discovery found each named company, and the pages it opened on the way (none when absent): a company with no

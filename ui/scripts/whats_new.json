@@ -4,8 +4,8 @@
   "releases": {
     "1.6.0": {
       "summary": {
-        "en": "Jobs in your places are no longer set aside as a move, a job open in several cities is kept, and the Inbox shows once what older versions got wrong for you, to check again as you choose.",
-        "ar": "لم تعد الوظائف في أماكنك تُستبعد بحجة الانتقال، وتبقى الوظيفة المتاحة في عدة مدن، ويعرض الوارد مرة واحدة ما أخطأت فيه النسخ السابقة لتختار ما يُفحص من جديد."
+        "en": "Jobs in your places are no longer set aside as a move, a job open in several cities is kept, and your agent shows you what older versions got wrong, to check again as you choose.",
+        "ar": "لم تعد الوظائف في أماكنك تُستبعد بحجة الانتقال، وتبقى الوظيفة المتاحة في عدة مدن، ويعرض عليك وكيلك ما أخطأت فيه النسخ السابقة لتختار ما يُفحص من جديد."
       }
     },
     "1.5.1": {
@@ -110,7 +110,7 @@
         "ar": "أخفت النسخ السابقة بعض الوظائف أو فقدتها بالخطأ. هل تريد أن ترى ما حدث وتختار ما يُفحص من جديد؟ الموصى به: نعم."
       },
       "when": { "is": "recheck_waiting" },
-      "apply": "On yes, run `bun run app recheck` in the ui folder. Tell the user in plain words what each group is, how many there are, and what checking it again takes (time, their AI, money). Run only the groups they choose: `bun run app recheck run <group> ...`. On not now run `bun run app recheck later`, and on never `bun run app recheck dismiss`, so the app's own card follows the same answer.",
+      "apply": "On yes, run `bun run app recheck` in the ui folder. Tell the user in plain words what each group is, how many there are, and what checking it again takes (time, their AI, money). For moved, name the jobs and say they are back in the Inbox already. Recommend cities, which reads the companies again without their AI, and leave the groups that use their AI to them. Then ask which to check again and run only those: `bun run app recheck run <group> ...`.",
       "rank": 5
     }
   ]
