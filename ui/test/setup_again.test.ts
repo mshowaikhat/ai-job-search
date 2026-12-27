@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadCompanies, unfollowCompany } from "../server/companies.ts";
+import { buildRubric } from "../server/scoring/rubric.ts";
 import { markerPath, readMarker } from "../server/setup_marker.ts";
 import { workspace } from "../server/workspace.ts";
 
@@ -192,4 +193,13 @@ test("scoring that waited for a sign-in does not replace the AI chosen in the ap
   expect(run().code).toBe(0);
   expect(prefs().scoring).toEqual(p.scoring);
   expect(readMarker(path)!.pending).toBeUndefined();
+});
+
+test("the scorer never reads a placeholder the person left unfilled, and reads everything they wrote", () => {
+  writeFileSync(at("profile", PROFILE), profileText().replace("### Domain Expertise", "### Domain Expertise\n- Retail pricing [SAP], see [CV](cv.pdf)"));
+  expect(readFileSync(at("profile", PROFILE), "utf8")).toContain("[DOMAIN_1]");
+  const { text } = buildRubric(repo);
+  expect(text.match(/\[[A-Z][A-Z0-9_]+[,\]].*/g)).toEqual(["[SAP], see [CV](cv.pdf)"]);
+  for (const kept of ["Layla Al Example", "SQL", "Built weekly sales dashboards in Power BI", "| Arabic | Native |", "- Grow into analytics engineering", "### 2. Experience Match", "| 80-100 | Direct experience"]) expect(text).toContain(kept);
+  for (const empty of ["**Strong:**", "**Weak match areas:**", "- **Security**"]) expect(text).not.toContain(empty);
 });

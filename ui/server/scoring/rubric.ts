@@ -30,11 +30,45 @@ export function frameworkSections(md: string): string {
     .join("\n\n");
 }
 
+// A placeholder of the profile templates: [DOMAIN_1], [LEVEL, e.g. "C2"]. A link's text is not one.
+const PLACEHOLDER = /\[([A-Z][A-Z0-9_]+)(?:,[^\]\n]*)?\](?!\()/g;
+const placeholderNames = (text: string) => [...text.matchAll(PLACEHOLDER)].map((m) => m[1]!);
+
+// `md` without what the person never filled in, so the AI does not read "[DOMAIN_1]" as a fact about them. Only names
+// that `template` holds count: brackets the person wrote stay. A line with nothing else to say goes, and so does a
+// heading, a "**Label:**" or a table header left with nothing under it.
+export function withoutPlaceholders(md: string, template: string): string {
+  const names = new Set(placeholderNames(template));
+  const kept = md.split("\n").flatMap((line) => {
+    if (!placeholderNames(line).some((n) => names.has(n))) return [line];
+    const rest = line.replace(PLACEHOLDER, (whole, name: string) => (names.has(name) ? "" : whole)).replace(/ ?\(\s*\)/g, "").trimEnd();
+    // What is left past the list mark, the label ("- **Security**:") and the template's own "[optional]".
+    const says = rest.replace(/^\s*(?:[-*]|\d+\.)\s+/, "").replace(/^(?:\*\*)?[^:*]+(?:\*\*)?:(?:\*\*)?/, "").replace(/\[[a-z]+\]/g, "");
+    return /[\p{L}\p{N}]/u.test(says) ? [rest] : [];
+  });
+  const level = (l: string) => /^(#{1,6}) /.exec(l)?.[1]!.length ?? 0;
+  for (let i = kept.length - 1; i >= 0; i--) {
+    const line = kept[i]!;
+    const next = kept.slice(i + 1).find((l) => l.trim());
+    const nextLevel = next === undefined ? 1 : level(next);
+    const emptyHeading = level(line) > 1 && (next === undefined || (nextLevel > 0 && nextLevel <= level(line)));
+    const emptyLabel = /^\*\*[^*]+:\*\*\s*$/.test(line) && !kept[i + 1]?.trim();
+    const emptyTable = line.startsWith("|") && /^\|[\s|:-]+\|\s*$/.test(kept[i + 1] ?? "") && !kept[i + 2]?.startsWith("|");
+    if (emptyHeading || emptyLabel) kept.splice(i, 1);
+    else if (emptyTable) kept.splice(i, 2);
+  }
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export type Rubric = { text: string; hash: string; path: string };
 
 export function buildRubric(repo: string): Rubric {
-  const read = (path: string) => readFileSync(userCopy(repo, path), "utf8").replace(/\r\n/g, "\n");
-  const text = [RULES, "# Candidate profile", plain(read(PROFILE_FILE)), "# Evaluation framework", frameworkSections(read(FRAMEWORK_FILE))].join("\n\n") + "\n";
+  const lf = (path: string) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+  const read = (path: string) => {
+    const template = join(repo, path);
+    return withoutPlaceholders(plain(lf(userCopy(repo, path))), existsSync(template) ? lf(template) : "");
+  };
+  const text = [RULES, "# Candidate profile", read(PROFILE_FILE), "# Evaluation framework", frameworkSections(read(FRAMEWORK_FILE))].join("\n\n") + "\n";
   const path = join(repo, "profile", ".cache", "rubric.md");
   if (!existsSync(path) || readFileSync(path, "utf8") !== text) {
     mkdirSync(dirname(path), { recursive: true });
