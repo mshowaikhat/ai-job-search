@@ -72,7 +72,7 @@ export const shell = {
   "find.stop.notInstalled": "the AI you chose is not installed. Install it, or choose another in Settings",
   "find.stop.parse": "the AI's answer could not be read",
   "find.stop.signedOut": "Your AI is signed out",
-  "find.stop.signIn": "Jobs are found but not scored. To sign in, open Claude Code and type /login.",
+  "find.stop.signIn": "Jobs are found but not scored. Sign in to your AI program again. In Claude Code, type /login.",
   "find.stop.title": "Scoring stopped",
   "find.stop.cause": "Scoring stopped: {cause}",
   "cause.signed_out": "the AI program is signed out. Sign in to it, then try again",

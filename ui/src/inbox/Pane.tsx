@@ -194,7 +194,7 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
     : state.kind === "waiting_text" ? t(state.read === "now" ? "score.textNow" : state.read === "next" ? "score.textNext" : "score.noText")
     : state.kind === "failed" && state.reason === "failed" ? t("score.failed.cause", { cause: t(`cause.${causeOf(failedSaid ?? "")}`) })
     : state.kind === "failed" ? t(`score.failed.${state.reason}`)
-    : stopped ? stopped.text
+    : stopped ? `${stopped.title}. ${stopped.body}`
     : t("score.notYet");
   const said = failedSaid ? stopWords("failed", failedSaid, words).detail : stopped?.detail;
   return (
