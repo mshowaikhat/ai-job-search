@@ -9,7 +9,7 @@ const NOW = new Date("2026-12-02T12:00:00.000Z");
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 const status = (activity: Activity, lastRun: Status["lastRun"] = { at: ago(2 * 3_600_000), ok: true, okAt: ago(2 * 3_600_000) }) => ({ activity, lastRun }) as Status;
 const en = (activity: Activity, lastRun?: Status["lastRun"]) => findView(status(activity, lastRun), NOW, words("en"));
-const landed = (main = 0, lower = 0, setAside = 0, notListed = 0) => ({ main, lower, setAside, notListed });
+const landed = (main = 0, lower = 0, setAside = 0, notListed = 0, unscored = 0) => ({ main, unscored, lower, setAside, notListed });
 const done = (over: Partial<Extract<Activity, { phase: "done" }>>): Activity => ({
   phase: "done", at: ago(5000), ok: true, error: null, found: 0, read: 0, scored: 0, problem: null, stopped: false, remaining: 0, waitingText: 0, landed: landed(), ...over,
 });
@@ -102,6 +102,8 @@ describe("how it ended", () => {
   test("says how many new jobs reached the person's list, and nothing in a hover tip", () => {
     expect(en(done({ found: 12, scored: 20, landed: landed(12) }))).toEqual({ text: "Done. 12 new jobs for you", detail: "20 scored", tone: "plain", busy: false });
     expect(en(done({ found: 1, landed: landed(1) })).text).toBe("Done. 1 new job for you");
+    // Jobs the AI has still to read are said as that, never as matches and never as nothing.
+    expect(en(done({ found: 6, landed: landed(0, 0, 0, 0, 6) })).text).toBe("Done. 6 new jobs, not read by the AI yet");
     // The look that found 17 jobs, none of which reached the list: where they went is the Inbox's own line.
     expect(en(done({ found: 17, landed: landed(0, 1, 10, 6) }))).toEqual({
       text: "Done. Nothing new for you", tone: "plain", busy: false,

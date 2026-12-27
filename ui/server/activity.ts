@@ -28,11 +28,11 @@ export type Activity =
   // `stopping` once the user asked it to stop: it ends after the batch in flight.
   | { phase: "scoring"; done: number; of: number; scored: number; stopping: boolean }
   // `remaining` jobs stay queued for a score, `waitingText` still wait for their posting text. `landed` is where the
-  // `found` jobs are now: in the person's list, among the lower matches, set aside, or not listed at all (merged into a
+  // `found` jobs are now: in the person's list, waiting for a score, among the lower matches, set aside, or not listed at all (merged into a
   // job already listed, or left out by a hard filter).
   | ({ phase: "done"; remaining: number; waitingText: number; landed: Landed } & Ending);
 
-export type Landed = { main: number; lower: number; setAside: number; notListed: number };
+export type Landed = { main: number; unscored: number; lower: number; setAside: number; notListed: number };
 
 const isCompany = (source: string) => source.startsWith("company:");
 

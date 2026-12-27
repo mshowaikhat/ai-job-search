@@ -151,11 +151,12 @@ export function Preferences({ status }: { status: Status | null }) {
   );
 }
 
-// The three groups of the Inbox as the preferences leave them now. They change the moment a preference does.
+// The groups of the Inbox as the preferences leave them now, the unscored one while it holds a job. They change the moment a preference does.
 function Counts({ counts }: { counts: GroupCounts | null }) {
   const { t, lang } = useLang();
   const facts: [MessageKey, number | null][] = [
     ["prefs.counts.main", counts?.main ?? null],
+    ...(counts?.unscored ? ([["prefs.counts.unscored", counts.unscored]] as [MessageKey, number][]) : []),
     ["prefs.counts.lower", counts?.lower ?? null],
     ["prefs.counts.aside", counts?.setAside ?? null],
   ];

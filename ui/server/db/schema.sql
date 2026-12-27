@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS jobs (
   -- 1 once the job was judged in the user's places, and from then on: such a job is set aside for its place, never
   -- deleted for it (db OUT_OF_PLACE). NULL for a job stored before this was noted.
   was_in_place INTEGER CHECK (was_in_place IN (0, 1)),
+  -- What the posting's own words say of its level, read by code (level.ts): the fewest years of experience it asks for,
+  -- NULL when it does not say or is unclear, and whether it is for fresh graduates. The AI's reading of the years
+  -- (job_scores.years_asked) wins once it has read them.
+  years_stated INTEGER,
+  for_graduates INTEGER CHECK (for_graduates IN (0, 1)),
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);
@@ -107,7 +112,11 @@ CREATE TABLE IF NOT EXISTS derived_state (
   years_limit INTEGER CHECK (years_limit >= 0),
   -- The places in those preferences, a JSON list; empty is anywhere. The AI's location verdict is read against them
   -- (filters.ts locationVerdict).
-  places TEXT CHECK (places IS NULL OR json_valid(places))
+  places TEXT CHECK (places IS NULL OR json_valid(places)),
+  -- 1 when those preferences look for an intern or entry-level job (choices.ts seeksEntry).
+  entry INTEGER CHECK (entry IN (0, 1)),
+  -- 1 when an AI is chosen for scoring in those preferences: a job with no score yet is then listed on its own.
+  scoring INTEGER CHECK (scoring IN (0, 1))
 );
 
 -- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text

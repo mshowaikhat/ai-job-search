@@ -21,6 +21,8 @@ export function levelYears(experience: readonly ExperienceLevel[]): number | nul
   const top = EXPERIENCE_LEVELS.findLast((level) => experience.includes(level));
   return top === undefined ? null : LEVEL_YEARS[top];
 }
+// Whether the person looks for a first job: an internship or an entry-level one.
+export const seeksEntry = (experience: readonly ExperienceLevel[]): boolean => experience.includes("intern") || experience.includes("entry");
 // Where the work happens. An empty preference allows all three.
 export const WORK_MODES = ["onsite", "hybrid", "remote"] as const;
 export type WorkMode = (typeof WORK_MODES)[number];

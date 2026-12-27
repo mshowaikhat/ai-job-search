@@ -1282,7 +1282,8 @@ test("a check's ending says where the jobs it found went, not only how many it f
   const status = (await (await app.request("/api/status")).json()) as Status;
   expect(status.activity).toMatchObject({ phase: "done", found: 3 });
   const landed = status.activity.phase === "done" ? status.activity.landed : null;
-  expect(landed?.main).toBe(1);
+  // An AI is chosen and has not read it: it waits on its own, not among the matches.
+  expect(landed).toMatchObject({ main: 0, unscored: 1 });
   expect(landed!.lower + landed!.setAside + landed!.notListed).toBe(2);
 });
 
@@ -1314,7 +1315,7 @@ test("a check with scoring.auto off goes checking, reading postings, done, and i
   expect(checking[0]).toMatchObject({ portals: ["linkedin-search"], companies: { done: 0, of: 1 }, searches: { done: 0, of: 4 } });
   expect(checking.map((a) => a.phase === "checking" && a.searches.done)).toEqual(expect.arrayContaining([1, 2, 3, 4]));
   // Both new jobs reached the list.
-  expect(phases.at(-1)).toMatchObject({ phase: "done", ok: true, found: 2, read: 1, scored: 0, remaining: 2, waitingText: 0, landed: { main: 2, lower: 0, setAside: 0, notListed: 0 } });
+  expect(phases.at(-1)).toMatchObject({ phase: "done", ok: true, found: 2, read: 1, scored: 0, remaining: 2, waitingText: 0, landed: { main: 0, unscored: 2, lower: 0, setAside: 0, notListed: 0 } });
   const status = (await (await app.request("/api/status")).json()) as Status;
   expect(status.scoring.run).toBeNull();
 });

@@ -85,7 +85,7 @@ export function Inbox({ status }: { status: Status | null }) {
   });
   const asideJobs = useMemo(() => aside.data?.pages.flatMap((p) => p.jobs) ?? NONE, [aside.data]);
   const view = inbox.data;
-  const all = useMemo(() => holdOrder(groupsOf(view ?? { main: NONE, lower: NONE }, asideJobs), held), [asideJobs, held, view]);
+  const all = useMemo(() => holdOrder(groupsOf(view ?? { main: NONE, unscored: NONE, lower: NONE }, asideJobs), held), [asideJobs, held, view]);
   // How many jobs Set aside holds: all of them, or as many as the search leaves (unknown until the server answers).
   const asideTotal = searching ? (aside.isPlaceholderData ? undefined : aside.data?.pages[0]?.total) : view?.setAside.count;
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = aside;
@@ -104,7 +104,7 @@ export function Inbox({ status }: { status: Status | null }) {
     // Set aside's programmes are counted by the server: few of its jobs are loaded.
     const counts = { ...(view?.setAside.programs ?? { graduate: 0, tamheer: 0 }), programs: 0 };
     counts.programs = counts.graduate + counts.tamheer;
-    for (const j of [...all.main, ...all.lower]) if (j.program) (counts[j.program]++, counts.programs++);
+    for (const j of [...all.main, ...all.unscored, ...all.lower]) if (j.program) (counts[j.program]++, counts.programs++);
     const asked = { graduate: filters?.graduatePrograms ?? null, tamheer: filters?.tamheer ?? null };
     const kinds = (["graduate", "tamheer"] as const).filter((k) => only === k || only === "programs" || (asked[k] !== false && (asked[k] === true || counts[k] > 0)));
     return { kinds, only, counts, onChange: (next) => setParam("only", next ?? "") };
@@ -123,7 +123,7 @@ export function Inbox({ status }: { status: Status | null }) {
   const visible = useMemo(() => {
     const { today, earlier } = sections(groups.main, new Date());
     const shown = (key: "lower" | "setAside") => (searching ? groups[key].length > 0 : open[key]);
-    return [...today, ...earlier, ...(shown("lower") ? groups.lower : []), ...(shown("setAside") ? groups.setAside : [])];
+    return [...today, ...earlier, ...groups.unscored, ...(shown("lower") ? groups.lower : []), ...(shown("setAside") ? groups.setAside : [])];
   }, [groups, open, searching]);
 
   // Scores that came while the order was held may have put the rows out of their best order: the head then offers to sort
@@ -132,9 +132,9 @@ export function Inbox({ status }: { status: Status | null }) {
     if (!held || !view) return false;
     const best = narrow(groupsOf(view, NONE));
     const now = new Date();
-    const drawn = ({ main, lower }: InboxGroups) => {
+    const drawn = ({ main, unscored, lower }: InboxGroups) => {
       const { today, earlier } = sections(main, now);
-      return [...today, ...earlier, ...(searching || open.lower ? lower : [])];
+      return [...today, ...earlier, ...unscored, ...(searching || open.lower ? lower : [])];
     };
     return !sameOrder(drawn(best), drawn(groups));
   }, [groups, held, narrow, open.lower, searching, view]);
@@ -219,7 +219,7 @@ export function Inbox({ status }: { status: Status | null }) {
           await setJobStatus(j.id, { status: "new" });
           await client.invalidateQueries({ queryKey: INBOX_KEY });
           void client.invalidateQueries({ queryKey: STATUS_KEY });
-          if (j.group !== "main") setOpen((o) => ({ ...o, [j.group === "lower" ? "lower" : "setAside"]: true }));
+          if (j.group === "lower" || j.group === "set_aside") setOpen((o) => ({ ...o, [j.group === "lower" ? "lower" : "setAside"]: true }));
           setFrom(0);
           setSelected(j.id);
           requestAnimationFrame(() => rowOf(j.id)?.scrollIntoView({ block: "nearest" }));
@@ -420,7 +420,7 @@ export function Inbox({ status }: { status: Status | null }) {
     );
   }
 
-  const total = all.main.length + all.lower.length + (view?.setAside.count ?? 0);
+  const total = all.main.length + all.unscored.length + all.lower.length + (view?.setAside.count ?? 0);
   const looking = readsTexts(status);
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
   // Where "Find new jobs" looks, as the person set it up: LinkedIn only when it is on.
@@ -492,7 +492,7 @@ export function Inbox({ status }: { status: Status | null }) {
       <p className="list-note">{count("inbox.waitingText", waitingText)}</p>
     ) : null;
 
-  const found = groups.main.length + groups.lower.length + (asideTotal ?? groups.setAside.length);
+  const found = groups.main.length + groups.unscored.length + groups.lower.length + (asideTotal ?? groups.setAside.length);
   // A search says it found nothing only once the server has searched Set aside too.
   const settled = !searching || (aside.data !== undefined && !aside.isPlaceholderData);
   const empty =
@@ -513,6 +513,10 @@ export function Inbox({ status }: { status: Status | null }) {
         <State title={t("empty.search.title", { query: query.trim() })} body={t("empty.search.body")}>
           <Button onClick={() => setQuery("")}>{t("inbox.search.clear")}</Button>
         </State>
+      </div>
+    ) : !searching && all.main.length === 0 && all.unscored.length > 0 ? (
+      <div className="list-empty">
+        <State title={t("empty.unscored.title")} body={t("empty.unscored.body")} />
       </div>
     ) : !searching && all.main.length === 0 ? (
       <div className="list-empty">

@@ -130,10 +130,10 @@ function findViewOf(status: Status, now: Date, words: Words, reachable: boolean)
       }
       if (a.stopped) return { text: count("find.done.stopped", a.scored), detail: a.remaining > 0 ? count("find.left", a.remaining) : undefined, tone: "plain", busy: false };
       if (a.found > 0) {
-        // Only the jobs that reached the person's list are news; where the rest went is a line of the Inbox (LookLine).
-        const { main } = a.landed;
+        // Only the jobs that reached the person's list are news, then the ones the AI has still to read; where the rest went is a line of the Inbox (LookLine).
+        const { main, unscored } = a.landed;
         return {
-          text: main > 0 ? count("find.done.forYou", main) : t("find.done.noneForYou"),
+          text: main > 0 ? count("find.done.forYou", main) : unscored > 0 ? count("find.done.unscored", unscored) : t("find.done.noneForYou"),
           ...(a.scored > 0 && { detail: count("find.done.scored", a.scored) }),
           tone: "plain", busy: false,
         };

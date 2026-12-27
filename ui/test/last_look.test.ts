@@ -35,9 +35,9 @@ test("the last look is told by where its jobs are, a job set aside is a press aw
   const before = await s.inbox();
   expect(before.last).toBeNull();
   await s.look();
-  const { last, main, lower } = await s.inbox();
-  expect(last).toMatchObject({ main: 1, lower: 0, setAside: 1, repeats: 0 });
-  expect(lookOnly({ main, lower, setAside: [] }, last).main.map((j) => j.title)).toEqual(["Data Analyst"]);
+  const { last, main, unscored, lower } = await s.inbox();
+  expect(last).toMatchObject({ main: 1, unscored: 0, lower: 0, setAside: 1, repeats: 0 });
+  expect(lookOnly({ main, unscored, lower, setAside: [] }, last).main.map((j) => j.title)).toEqual(["Data Analyst"]);
   expect((await s.aside("look=1")).jobs.map((j) => j.title)).toEqual(["Registered Nurse"]);
   expect((await s.aside("")).total).toBeGreaterThanOrEqual(1);
 });
@@ -49,30 +49,30 @@ test("a look that finds nothing says so in place of the one before, and one that
   await s.look();
   expect((await s.inbox()).last).toEqual(first);
   await s.look();
-  expect((await s.inbox()).last).toMatchObject({ main: 0, lower: 0, setAside: 0, repeats: 0 });
+  expect((await s.inbox()).last).toMatchObject({ main: 0, unscored: 0, lower: 0, setAside: 0, repeats: 0 });
 });
 
 test("a copy of a job already known is counted as repeated, and the job it was folded into is among the look's", async () => {
   const s = served([found(analyst), found({ ...analyst, url: `${analyst.url}-copy` })]);
   await s.look();
   await s.look();
-  const { last, main, lower } = await s.inbox();
+  const { last, main, unscored, lower } = await s.inbox();
   expect(last).toMatchObject({ main: 0, repeats: 1 });
-  expect(lookOnly({ main, lower, setAside: [] }, last).main.map((j) => j.title)).toEqual(["Data Analyst"]);
+  expect(lookOnly({ main, unscored, lower, setAside: [] }, last).main.map((j) => j.title)).toEqual(["Data Analyst"]);
 });
 
 const job = (id: string, over: Partial<InboxEntry> = {}) => ({ id, title: id, company: null, firstSeen: "2026-12-02T09:00:30.000Z", group: "main", program: null, ...over }) as InboxEntry;
-const LAST = { since: "2026-12-02T09:00:00.000Z", until: "2026-12-02T09:01:00.000Z", main: 1, lower: 0, setAside: 0, repeats: 0, into: [] };
+const LAST = { since: "2026-12-02T09:00:00.000Z", until: "2026-12-02T09:01:00.000Z", main: 1, unscored: 0, lower: 0, setAside: 0, repeats: 0, into: [] };
 
 test("saving or removing a job of the last look moves it in the line at once", () => {
-  const view: InboxView = { main: [job("a"), job("old", { firstSeen: "2026-11-01T00:00:00.000Z" })], lower: [], setAside: { count: 0, programs: { graduate: 0, tamheer: 0 } }, last: LAST };
+  const view: InboxView = { main: [job("a"), job("old", { firstSeen: "2026-11-01T00:00:00.000Z" })], unscored: [], lower: [], setAside: { count: 0, programs: { graduate: 0, tamheer: 0 } }, last: LAST };
   expect(viewWithout(view, view.main[0]!).last).toMatchObject({ main: 0, setAside: 0 });
   expect(viewRemoved(view, view.main[0]!).last).toMatchObject({ main: 0, setAside: 1 });
   expect(viewRemoved(view, view.main[1]!).last).toEqual(LAST);
 });
 
 test("scores that come while the order is held leave it out of its best order until it is sorted", () => {
-  const before = { main: [job("a"), job("b")], lower: [], setAside: [] };
+  const before = { main: [job("a"), job("b")], unscored: [], lower: [], setAside: [] };
   const held = holdOf(before);
   const scored = { ...before, main: [job("b"), job("a")] };
   expect(sameOrder(scored.main, holdOrder(scored, held).main)).toBe(false);

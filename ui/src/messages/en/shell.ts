@@ -61,6 +61,7 @@ export const shell = {
   "find.scoring": "Scoring {done} of {of}",
   "find.scoringStart": "Scoring",
   "find.done.forYou": "Done. {n} new job for you|Done. {n} new jobs for you",
+  "find.done.unscored": "Done. {n} new job, not read by the AI yet|Done. {n} new jobs, not read by the AI yet",
   "find.done.noneForYou": "Done. Nothing new for you",
   "find.done.none": "Done. No new jobs",
   "find.done.scored": "{n} scored|{n} scored",

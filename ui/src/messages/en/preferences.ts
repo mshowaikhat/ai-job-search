@@ -3,6 +3,7 @@
 export const preferences = {
   "prefs.counts.label": "The jobs found so far, by your preferences",
   "prefs.counts.main": "In your list",
+  "prefs.counts.unscored": "Not read by the AI yet",
   "prefs.counts.lower": "Lower matches",
   "prefs.counts.aside": "Set aside",
 

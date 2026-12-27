@@ -5,7 +5,7 @@ import type { Activity, InboxEntry, InboxGroups, InboxView, ScoringQueue, Scorin
 import { inboxOrder, placeRank } from "../server/db/index.ts";
 import {
   asideLabel, asideReason, closing, foundOn, holdOf, holdOrder, matches, nextAfter, pagesRemoved, pagesSeen, pagesWithout, programsOnly, readsTexts, scoreState, search, sections, viewRemoved,
-  toScoreKey, viewSeen, viewWithout, type AsidePages,
+  toScoreKey, unreadOf, viewSeen, viewWithout, type AsidePages,
 } from "../src/inbox/model.ts";
 
 const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
@@ -14,7 +14,7 @@ const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
   group: "main", tier: "on_target", why: { code: "role", term: "Data Engineer" }, setAside: null, workMode: null,
   text: { state: "ready", source: "list", at: null }, places: [], copies: [], merged: [], program: null, door: null, agency: false, closesOn: null, ...over,
 });
-const groups = (main: InboxEntry[], lower: InboxEntry[] = [], setAside: InboxEntry[] = []): InboxGroups => ({ main, lower, setAside });
+const groups = (main: InboxEntry[], lower: InboxEntry[] = [], setAside: InboxEntry[] = []): InboxGroups => ({ main, unscored: [], lower, setAside });
 const queue = (over: Partial<ScoringQueue> = {}): ScoringQueue => ({ queued: [], waitingText: [], failed: [], auto: { on: false, perCheck: 24 }, run: null, ...over });
 const run = (states: ScoringRun["states"], finished: ScoringRun["finished"] = null): ScoringRun => ({
   id: 1, startedAt: "2026-12-02T08:00:00.000Z", jobs: 1, read: 0, scored: 0, failed: 0, states, remaining: 0, stopping: false, finished,
@@ -53,7 +53,7 @@ describe("the list", () => {
 
   // The page holds the main and lower groups, Set aside counted, and the pages of Set aside it has loaded.
   const aside = (id: string, over: Partial<InboxEntry> = {}) => job({ id, title: "Registered Nurse", group: "set_aside", setAside: { kind: "low_score", score: 20 }, ...over });
-  const view = (): InboxView => ({ main: [job({ id: "a" })], lower: [job({ id: "b" })], setAside: { count: 2, programs: { graduate: 1, tamheer: 0 } }, last: null });
+  const view = (): InboxView => ({ main: [job({ id: "a" })], unscored: [], lower: [job({ id: "b" })], setAside: { count: 2, programs: { graduate: 1, tamheer: 0 } }, last: null });
   const pages = (): AsidePages => ({ pages: [{ total: 2, jobs: [aside("g", { program: "graduate" }), aside("h")] }], pageParams: [0] });
   const ids = (p: AsidePages) => p.pages.flatMap((page) => page.jobs.map((j) => j.id));
 
@@ -68,9 +68,17 @@ describe("the list", () => {
     expect(pagesSeen(pages(), "h", true).pages[0]!.jobs[1]!.seen).toBe(true);
   });
 
+  test("a job the AI has still to read is among the unread, marked read and taken out like any other", () => {
+    const waits: InboxView = { ...view(), unscored: [job({ id: "u", group: "unscored" })] };
+    expect(unreadOf(waits)).toBe(2);
+    expect(unreadOf(viewSeen(waits, "u", true))).toBe(1);
+    expect(viewWithout(waits, waits.unscored[0]!).unscored).toEqual([]);
+    expect(search({ ...waits, setAside: [] }, "engineer").unscored.map((j) => j.id)).toEqual(["u"]);
+  });
+
   test("Not for me puts a job at the head of Set aside, counted once, and in a search's pages only when the search finds it", () => {
     const a = view().main[0]!;
-    expect(viewRemoved(view(), a)).toEqual({ main: [], lower: view().lower, setAside: { count: 3, programs: { graduate: 1, tamheer: 0 } }, last: null });
+    expect(viewRemoved(view(), a)).toEqual({ main: [], unscored: [], lower: view().lower, setAside: { count: 3, programs: { graduate: 1, tamheer: 0 } }, last: null });
     const all = pagesRemoved(pages(), a, { query: "", only: null, look: false }, null);
     expect([ids(all), all.pages[0]!.total]).toEqual([["a", "g", "h"], 3]);
     expect(all.pages[0]!.jobs[0]).toMatchObject({ group: "set_aside", setAside: { kind: "removed" }, seen: true });
@@ -293,7 +301,7 @@ test("a row names a closing date two weeks off or nearer, says when it has passe
 test("the jobs a Find's per-check limit left queued are said as waiting to be scored", () => {
   const done = (over: Partial<Extract<Activity, { phase: "done" }>> = {}): Activity => ({
     phase: "done", at: "2026-12-09T08:00:00.000Z", ok: true, error: null, found: 50, read: 40, scored: 24, problem: null, stopped: false,
-    remaining: 27, waitingText: 0, landed: { main: 30, lower: 10, setAside: 10, notListed: 0 }, ...over,
+    remaining: 27, waitingText: 0, landed: { main: 30, unscored: 0, lower: 10, setAside: 10, notListed: 0 }, ...over,
   });
   expect(toScoreKey(done())).toBe("inbox.moreWaiting");
   // Scoring off, or nothing scored: the jobs were never started on.
