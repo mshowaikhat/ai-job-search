@@ -29,7 +29,7 @@ function served() {
 }
 
 async function program(db: string) {
-  const child = Bun.spawn(["bun", join(import.meta.dir, "other_program.ts"), db], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  const child = Bun.spawn(["bun", join(import.meta.dir, "other_program.ts"), db], { stdin: "pipe", stdout: "pipe", stderr: "inherit", windowsHide: true });
   const answers = child.stdout.getReader();
   const step = async (line: string) => {
     child.stdin.write(`${line}\n`);
