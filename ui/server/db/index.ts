@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
+import { linkKeys, listsJob, type LineJob } from "../tracker.ts";
 import { yearsLimit, type WorkMode } from "../choices.ts";
 import {
   certainKey, cleanUrl, silentMerges, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
@@ -418,9 +419,18 @@ export function getSkip({ db }: Store, id: string): { reasons: SkipReason[]; not
 // Moves a job to `to`. Reaching `to` again is a no-op, and `drafted` on a job
 // already tracked upstream rewrites the tracker entry, which is itself idempotent.
 // `fields` fills the tracker columns this DB does not hold.
+// The job leaves this DB's lists only when the tracker file has a line for it: writeDrafted throws otherwise.
 export function setStatus(store: Store, id: string, to: Exclude<Target, "skipped">, fields?: TrackerFields): void {
+  // Read before the move, so a line without a link stays with the job the Tracker shows it for.
+  const jobs = to === "drafted" ? jobRefs(store) : [];
   move(store, id, to, () => {
-    if (to === "drafted") writeDrafted({ repo: store.repo, job: getJob(store, id)!, fields });
+    if (to !== "drafted") return;
+    // A copy merged into another job is tracked as that job.
+    const as = (jobs.find((j) => j.id === id) ?? jobs.find((j) => j.keys.includes(id)))!;
+    // Its claim to a line comes before that of a job nobody acted on.
+    const acted = (j: JobRef) => j === as || j.status === null || j.status === "saved";
+    const claims = [...jobs.filter(acted), ...jobs.filter((j) => !acted(j))];
+    writeDrafted({ repo: store.repo, job: getJob(store, id)!, fields, listed: listsJob(claims, as.id) });
   });
 }
 
@@ -1523,16 +1533,27 @@ export function savedJobs(store: Store): { job: InboxEntry; savedAt: string }[] 
     .map((l) => ({ job: l.job, savedAt: l.at }));
 }
 
-// What a tracker row is matched to a stored job by: the posting's link, or the company and title.
-export type JobRef = { id: string; urlClean: string; company: string | null; title: string; status: PreStatus | null };
+// What a tracker row is matched to a stored job by (tracker.ts jobsOfLines), the job with the better claim to a line
+// first: one already tracked, the earliest first, then a saved one. A merged copy's links count as those of the job it
+// was merged into.
+export type JobRef = LineJob & { status: PreStatus | null };
 export function jobRefs({ db }: Store): JobRef[] {
-  return db
-    .query<JobRef, []>(
-      `SELECT j.id, j.url_clean AS urlClean, c.name AS company, j.title, s.status FROM jobs j
-       LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_status s ON s.job_id = j.id
-       WHERE NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id) ORDER BY j.id`,
+  const rows = db
+    .query<Omit<JobRef, "keys"> & { url: string; urlClean: string; into: string | null }, []>(
+      `SELECT j.id, j.url, j.url_clean AS urlClean, c.name AS company, j.title, s.status, m.into_id AS "into" FROM jobs j
+       LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_status s ON s.job_id = j.id LEFT JOIN merged_jobs m ON m.job_id = j.id
+       ORDER BY CASE s.status WHEN 'saved' THEN 1 WHEN 'new' THEN 2 WHEN 'skipped' THEN 3 ELSE 0 END,
+         (SELECT max(h.id) FROM status_history h WHERE h.job_id = j.id), j.id`,
     )
     .all();
+  const byId = new Map(rows.map((r) => [r.id, { ...r, keys: [] as string[] }]));
+  for (const { id, url, urlClean } of rows) {
+    let job = byId.get(id)!;
+    for (let hops = 0; job.into && hops < rows.length; hops++) job = byId.get(job.into)!;
+    // The file holds no comma or quote, so a link with one is also known as it is written there.
+    job.keys.push(id, `url:${urlClean}`, ...(/[,"]/.test(url) ? linkKeys(url) : []));
+  }
+  return [...byId.values()].filter((j) => j.into === null).map(({ id, company, title, status, keys }) => ({ id, company, title, status, keys }));
 }
 
 // Marks a job opened. Opening it again keeps the first time.

@@ -64,7 +64,7 @@ For each returned thread, inspect its messages' IDs against `state.processed_mes
 
 ## Step 5: Classify Each Unprocessed Message
 
-For each new message, first try to match it to one open application: compare the normalized sender domain / display name / subject / body against the normalized company names from Step 3. No confident match (company genuinely absent, or ambiguous between two tracked companies) → do not propose a write; record it in the Step 6 summary as "unmatched" and move to the next message.
+For each new message, first try to match it to one open application: compare the normalized sender domain / display name / subject / body against the normalized company names from Step 3. No confident match (company genuinely absent, or ambiguous between two tracked companies, or between two rows with the same company and role that the email does not tell apart) → do not propose a write; record it in the Step 6 summary as "unmatched" and move to the next message.
 
 For a matched message, classify by content (require the signal phrase in the subject or the first few lines - a company name appearing only deep in a forwarded thread or newsletter footer is not a signal):
 

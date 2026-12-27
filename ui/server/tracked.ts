@@ -2,9 +2,9 @@
 // (it lives in the jobs DB) or a row of upstream's tracker CSV; nothing is stored anywhere else. Every change is kept
 // for a while as the exact difference it made, so Undo puts the file and the job back as they were.
 import { randomUUID } from "node:crypto";
-import { csvSafe, moveTracked, MoveRefused, noteTracked, openRow, removeDrafted, restoreRow, type RowChange, type RowRef, type TrackerNote } from "../scripts/tracker_write.ts";
-import { getStatus, jobDetailOf, jobRefs, putStatus, savedJobs, setStatus, type InboxDetail, type InboxEntry, type JobRef, type PreStatus, type Store } from "./db/index.ts";import { cleanUrl } from "./dedup.ts";
-import { readApplications, STAGES, type Application, type TrackerStatus } from "./tracker.ts";
+import { moveTracked, MoveRefused, noteTracked, removeDrafted, restoreRow, trackerLines, type RowChange, type RowRef, type TrackerNote } from "../scripts/tracker_write.ts";
+import { getStatus, jobDetailOf, jobRefs, putStatus, savedJobs, setStatus, type InboxDetail, type InboxEntry, type JobRef, type PreStatus, type Store } from "./db/index.ts";
+import { csvSafe, isOpen, jobsOfLines, linkKeys, readApplications, STAGES, type Application, type TrackerStatus } from "./tracker.ts";
 
 // `job` is the stored job a tracked thing is about (its facts, score and posting), or null for an application the
 // app never saw as a job. A saved job's key is "job:<id>"; a row keeps its "row-<n>".
@@ -28,14 +28,14 @@ function savedItem({ job, savedAt }: { job: InboxEntry; savedAt: string }): Trac
   };
 }
 
-// The stored job a row is about: the one its posting link names, else the one with its company and title. One whose
-// application this app started (no status left in the DB) wins over one still listed elsewhere.
-function matchJob(refs: readonly JobRef[], row: Application): JobRef | null {
-  const fold = (text: string | null) => csvSafe(text ?? "").toLowerCase();
-  const url = row.source ? cleanUrl(row.source) : null;
-  const same = (r: JobRef) => fold(r.company) === fold(row.company) && fold(r.title) === fold(row.role);
-  const rank = (r: JobRef) => (url !== null && r.urlClean === url ? 0 : 2) + (r.status === null ? 0 : 1);
-  return refs.filter((r) => (url !== null && r.urlClean === url) || same(r)).sort((a, b) => rank(a) - rank(b))[0] ?? null;
+// The stored job each row is about. A tracked job no row is about takes a row of its company and title whose link names
+// no stored job: its line was given another link in the terminal (/apply rewrites `source`).
+function matchJobs(refs: readonly JobRef[], rows: readonly Application[]): Map<string, JobRef> {
+  const about = jobsOfLines(rows, refs);
+  const matched = new Set(about.values());
+  const lost = refs.filter((r) => r.status === null && !matched.has(r));
+  const left = rows.filter((row) => !about.has(row.key)).map((row) => ({ ...row, source: null }));
+  return new Map([...about, ...jobsOfLines(left, lost)]);
 }
 
 function entryOf(store: Store, id: string): InboxEntry | null {
@@ -49,9 +49,10 @@ function entryOf(store: Store, id: string): InboxEntry | null {
 export function trackedList(store: Store): Tracked[] {
   const rows = readApplications(store.repo);
   const refs = rows.length ? jobRefs(store) : [];
+  const about = matchJobs(refs, rows);
   const fromRows = rows.map((row): Tracked => {
-    const ref = matchJob(refs, row);
-    return { ...row, job: ref && entryOf(store, ref.id) };
+    const ref = about.get(row.key);
+    return { ...row, job: ref ? entryOf(store, ref.id) : null };
   });
   // A saved job with an open row is the same application: the row is what shows.
   const open = new Set(fromRows.filter((t) => t.stage !== "ended" && t.job).map((t) => t.job!.id));
@@ -109,11 +110,11 @@ export function trackerActions(open: () => Store) {
   const named = (ref: RowRef): Tracked => {
     const item = itemAt(ref.key);
     const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-    if (!item || !same(item.company, ref.company) || !same(item.role, ref.role)) throw new TrackRefused("gone", `${ref.key} is no longer ${ref.company} ${ref.role}`);
+    if (!item || !same(item.company, ref.company) || !same(item.role, ref.role) || (ref.source !== undefined && ref.source !== item.source)) throw new TrackRefused("gone", `${ref.key} is no longer ${ref.company} ${ref.role}`);
     if (item.status !== ref.from) throw new TrackRefused("changed", `${ref.key} is ${item.status} now, not ${ref.from}`);
     return item;
   };
-  const rowRef = (item: Tracked): RowRef => ({ key: item.key, company: item.company, role: item.role, from: item.status });
+  const rowRef = (item: Tracked): RowRef => ({ key: item.key, company: item.company, role: item.role, from: item.status, source: item.source });
 
   return {
     // Moves an item to a stage. A saved job gets its row in the tracker CSV (as `drafted`, then on to `to`); a row
@@ -123,15 +124,15 @@ export function trackerActions(open: () => Store) {
       if (item.status === to) return { item, undo: null };
       const saved = SAVED_KEY.exec(item.key)?.[1];
       if (saved) {
-        const had = openRow(store.repo, item.company, item.role);
+        const had = trackerLines(store.repo).length;
         // The closing date goes with it, so the application keeps its "Apply by".
-        setStatus(store, saved, "drafted", item.deadline ? { deadline: item.deadline } : undefined);
-        const row = openRow(store.repo, item.company, item.role);
-        if (!row) throw new TrackRefused("gone", `no tracker row was written for ${item.key}`);
-        let at = itemAt(row.key)!;
+        refuse(() => setStatus(store, saved, "drafted", item.deadline ? { deadline: item.deadline } : undefined));
+        let at = trackedList(store).find((t) => t.job?.id === saved && isOpen(t))!;
+        const lines = trackerLines(store.repo);
+        const index = Number(at.key.slice("row-".length)) - 1;
         const moved = at.status === to ? null : refuse(() => moveTracked(store.repo, { ...rowRef(at), to: to as TrackerStatus }));
-        at = itemAt(row.key)!;
-        const change: RowChange | null = had ? moved : { index: row.index, before: null, after: moved?.after ?? row.line };
+        at = itemAt(at.key)!;
+        const change: RowChange | null = index < had ? moved : { index, before: null, after: moved?.after ?? lines[index]! };
         return { item: at, undo: remember({ row: change, job: { id: saved, back: "saved" } }) };
       }
       if (to === "saved") {
@@ -172,12 +173,10 @@ export function trackerActions(open: () => Store) {
     undo(token: string): Tracked | null {
       const undo = undos.get(token);
       if (!undo) throw new TrackRefused("gone", "nothing to undo");
-      if (undo.row) refuse(() => restoreRow(store.repo, undo.row!));
+      const row = undo.row && refuse(() => restoreRow(store.repo, undo.row!));
       if (undo.job) putStatus(store, undo.job.id, undo.job.back);
       undos.delete(token);
-      const list = trackedList(store);
-      if (undo.job) return list.find((t) => t.job?.id === undo.job!.id) ?? null;
-      return list.find((t) => t.key === `row-${undo.row!.index + 1}`) ?? null;
+      return (undo.job && itemAt(`job:${undo.job.id}`)) ?? (row ? itemAt(row) : (trackedList(store).find((t) => t.job?.id === undo.job?.id) ?? null));
     },
   };
 }

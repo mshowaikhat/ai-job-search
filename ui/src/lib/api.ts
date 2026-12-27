@@ -231,7 +231,7 @@ export function getTracked(key: string): Promise<TrackedDetail> {
 
 // Every change sends the item as the page shows it, so one changed elsewhere meanwhile is refused instead of
 // overwritten, and answers with the item as it is now and a token for `undoTracked`.
-const shown = (item: Tracked) => ({ company: item.company, role: item.role, from: item.status });
+const shown = (item: Tracked) => ({ company: item.company, role: item.role, from: item.status, source: item.source });
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export function moveTracked(item: Tracked, to: "saved" | TrackerStatus): Promise<TrackChange> {

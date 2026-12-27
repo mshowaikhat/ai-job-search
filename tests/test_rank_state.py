@@ -162,6 +162,19 @@ class Candidates(RankStateCase):
         self.assertEqual([row["key"] for row in out["selected"]], ["b"])
         self.assertEqual(out["excluded_by_tracker"], 1)
 
+    def test_two_tracker_rows_with_one_company_and_role_exclude_it_once(self):
+        self.write_state({"a": entry(company="Acme", title="SOC Analyst"), "b": entry(company="Other")})
+        tracker = self.tmp / "tracker.csv"
+        tracker.write_text(
+            "date,company,role,status,source\n"
+            "2026-08-01,Acme,SOC Analyst,rejected,https://example.com/1\n"
+            "2026-08-02,Acme,SOC Analyst,applied,https://example.com/2\n",
+            encoding="utf-8",
+        )
+        out = self.run_tool("candidates", "--tracker", str(tracker))
+        self.assertEqual([row["key"] for row in out["selected"]], ["b"])
+        self.assertEqual(out["excluded_by_tracker"], 1)
+
     def test_tracker_exclusion_handles_utf8_bom_and_reordered_columns(self):
         self.write_state({"a": entry(company="Acme", title="SOC Analyst"), "b": entry(company="Other")})
         tracker = self.tmp / "tracker.csv"
