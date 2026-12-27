@@ -179,7 +179,7 @@ export type ModelList = { installed: boolean; models: ModelOption[] };
 export type Status = {
   followedCompanies: number;
   linkedin: boolean;
-  // The jobs the Inbox lists in its main and lower groups: new jobs that passed the hard filters.
+  // The jobs the Inbox lists outside Set aside: new jobs that passed the hard filters.
   newJobs: number;
   // Of those, the ones the latest check found.
   freshJobs: number;
@@ -562,9 +562,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
   // Where the jobs the last check found are now.
   const landed = (found: number): Landed => {
-    if (found === 0) return { main: 0, lower: 0, setAside: 0, notListed: 0 };
-    const { main, lower, setAside } = inboxTally(judged(), { since: cycle.since });
-    return { main, lower, setAside, notListed: Math.max(0, found - main - lower - setAside) };
+    if (found === 0) return { main: 0, unscored: 0, lower: 0, setAside: 0, notListed: 0 };
+    const { main, unscored, lower, setAside } = inboxTally(judged(), { since: cycle.since });
+    return { main, unscored, lower, setAside, notListed: Math.max(0, found - main - unscored - lower - setAside) };
   };
   const publishActivity = () => publish({ type: "activity", activity: activity() });
   const setStage = (next: Stage) => {
@@ -1264,7 +1264,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<Status>({
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
-      newJobs: listed.main + listed.lower,
+      newJobs: listed.main + listed.unscored + listed.lower,
       freshJobs: listed.fresh,
       lessOfThis: lessOfThis(),
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined, stillRead()),
@@ -1284,10 +1284,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     });
   });
 
-  // The main and lower groups as one list, for the screens that read one list.
+  // Every group but Set aside as one list, for the screens that read one list.
   app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged(), listOrder())));
 
-  // The Inbox read model: main and lower matches in full, set aside counted.
+  // The Inbox read model: the listed groups in full, set aside counted.
   app.get("/inbox/groups", (c) => c.json<InboxView>(inboxView(judged(), new Date(), listOrder())));
 
   // ?offset=&limit=&q=&only=graduate|tamheer|programs&look=1. A page of set aside, each job with its reason, narrowed by the

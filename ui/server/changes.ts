@@ -11,17 +11,17 @@ import { roleKinds, stageOf } from "./relevance.ts";
 import type { Filters } from "./settings.ts";
 import { containsPhrase, containsTerm, nameKey, placeOf, samePlaceName, tokens, workModeOf } from "./text.ts";
 
-export type GroupCounts = { main: number; lower: number; setAside: number };
-// `aside` jobs leave the list (main or lower), `back` jobs come into it, and `after` is the three groups once the
+export type GroupCounts = { main: number; unscored: number; lower: number; setAside: number };
+// `aside` jobs leave the list (every group but Set aside), `back` jobs come into it, and `after` is the groups once the
 // change is made. A job in no group is folded into another as one more place of it.
 export type Effect = { aside: number; back: number; after: GroupCounts };
 
 export type Groups = ReadonlyMap<string, InboxGroup>;
 
-// The three numbers the Inbox shows for a grouping. Set aside there also lists the jobs the user removed, and leaves
+// The numbers the Inbox shows for a grouping. Set aside there also lists the jobs the user removed, and leaves
 // out the ones its tidy has taken out of view; `view` says which.
 export function countGroups(groups: Groups, view: AsideView): GroupCounts {
-  const counts: GroupCounts = { main: 0, lower: 0, setAside: view.removed };
+  const counts: GroupCounts = { main: 0, unscored: 0, lower: 0, setAside: view.removed };
   for (const [id, g] of groups) {
     if (g !== "set_aside") counts[g]++;
     else if (!view.tidied.has(id)) counts.setAside++;
@@ -82,7 +82,7 @@ const draftRule = (id: number, match: RuleMatch): Rule => ({
 export type Evidence = { id: string; title: string; company: string | null; note: string | null };
 export type RuleView = Rule & { jobs: number; evidence: Evidence[] };
 
-// The three groups as they are now, and every rule that is not deleted with its count.
+// The groups as they are now, and every rule that is not deleted with its count.
 export type PreferencesView = { counts: GroupCounts; rules: RuleView[] };
 
 export function preferencesView(store: Store, prefs: Preferences, rules: readonly Rule[]): PreferencesView {
@@ -268,7 +268,7 @@ export function jobOptions(
     })
     // A change that would move nothing is not worth a row, and one that would set aside most of the list is not
     // "fewer like this": it is what the whole list has in common, such as the city the user lives in.
-    .filter((o) => (offer === "back" ? o.effect.back > 0 : o.effect.aside > 0 && o.effect.aside * 2 <= listed.main + listed.lower));
+    .filter((o) => (offer === "back" ? o.effect.back > 0 : o.effect.aside > 0 && o.effect.aside * 2 <= listed.main + listed.unscored + listed.lower));
   const { id, title, company, location, group, setAside } = job;
   return { job: { id, title, company, location, group, setAside }, offer, options, fixed: setAside !== null && (setAside.kind === "low_score" || setAside.kind === "veto") };
 }

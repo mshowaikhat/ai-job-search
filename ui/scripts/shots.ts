@@ -547,6 +547,8 @@ const SHOWCASE_STATES: Record<string, Def> = {
 const STATES: Record<string, Def> = {
   inbox: { kind: "normal", ready: ROWS },
   "inbox-scored": { kind: "normal", fresh: true, ready: ROWS, steps: () => [openRow(GOOD_JOB)] },
+  // A new graduate: a job for fresh graduates among the matches, and the jobs the AI has not read on their own below.
+  "inbox-level": { kind: "level", ready: ROWS },
   "inbox-lower-open": { kind: "normal", ready: ROWS, steps: () => group("lower") },
   // Set aside says why for each job in plain words: for a person who is not a student, a posting for current students, a
   // title that is none of their roles, one in another field and one the AI read as another kind of role. The group opens and

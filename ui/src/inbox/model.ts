@@ -53,7 +53,7 @@ export function holdOrder(groups: InboxGroups, held: HeldOrder | null): InboxGro
     });
     return placed.sort((a, b) => a.at - b.at || a.step - b.step).map((p) => p.job);
   };
-  return { main: keep(groups.main), lower: keep(groups.lower), setAside: keep(groups.setAside) };
+  return { main: keep(groups.main), unscored: keep(groups.unscored), lower: keep(groups.lower), setAside: keep(groups.setAside) };
 }
 
 export { fold, matches };
@@ -65,12 +65,12 @@ const isOnly = (job: InboxEntry, only: ProgramOnly) => (only === "programs" ? jo
 
 // Only the programmes `only` names, in every group: the list while the filter is on.
 export const programsOnly = (groups: InboxGroups, only: ProgramOnly): InboxGroups => ({
-  main: groups.main.filter((j) => isOnly(j, only)), lower: groups.lower.filter((j) => isOnly(j, only)), setAside: groups.setAside.filter((j) => isOnly(j, only)),
+  main: groups.main.filter((j) => isOnly(j, only)), unscored: groups.unscored.filter((j) => isOnly(j, only)), lower: groups.lower.filter((j) => isOnly(j, only)), setAside: groups.setAside.filter((j) => isOnly(j, only)),
 });
 
 // Only what the last look found; the server has narrowed Set aside to it already.
 export const lookOnly = (groups: InboxGroups, look: LastLook | null): InboxGroups => ({
-  main: groups.main.filter((j) => foundInLook(j, look)), lower: groups.lower.filter((j) => foundInLook(j, look)), setAside: groups.setAside,
+  main: groups.main.filter((j) => foundInLook(j, look)), unscored: groups.unscored.filter((j) => foundInLook(j, look)), lower: groups.lower.filter((j) => foundInLook(j, look)), setAside: groups.setAside,
 });
 
 // A closing date this close is worth a row's room.
@@ -87,7 +87,7 @@ export function closing(job: Pick<InboxEntry, "closesOn">, now: Date): { kind: "
 
 export function search(groups: InboxGroups, query: string): InboxGroups {
   if (!fold(query)) return groups;
-  return { main: groups.main.filter((j) => matches(j, query)), lower: groups.lower.filter((j) => matches(j, query)), setAside: groups.setAside.filter((j) => matches(j, query)) };
+  return { main: groups.main.filter((j) => matches(j, query)), unscored: groups.unscored.filter((j) => matches(j, query)), lower: groups.lower.filter((j) => matches(j, query)), setAside: groups.setAside.filter((j) => matches(j, query)) };
 }
 
 // Where a job's score stands, shown in place on its row and in its pane.
@@ -207,8 +207,8 @@ export function nextAfter(ids: readonly string[], id: string): string | null {
   return ids[i + 1] ?? ids[i - 1] ?? null;
 }
 
-// The list as the page shows it: the main and lower groups as first read, and the set-aside jobs loaded so far.
-export const groupsOf = (view: Pick<InboxView, "main" | "lower">, setAside: InboxEntry[]): InboxGroups => ({ main: view.main, lower: view.lower, setAside });
+// The list as the page shows it: the listed groups as first read, and the set-aside jobs loaded so far.
+export const groupsOf = (view: Pick<InboxView, "main" | "unscored" | "lower">, setAside: InboxEntry[]): InboxGroups => ({ main: view.main, unscored: view.unscored, lower: view.lower, setAside });
 
 // The loaded pages of Set aside, under the filter they were read with.
 export type AsidePages = InfiniteData<AsidePage, number>;
@@ -222,7 +222,7 @@ const counted = (aside: AsideCount, job: Pick<InboxEntry, "program">, by: 1 | -1
 });
 const removed = (job: InboxEntry): InboxEntry => ({ ...job, group: "set_aside", setAside: { kind: "removed" }, seen: true });
 
-const GROUP_OF = { main: "main", lower: "lower", set_aside: "setAside" } as const;
+const GROUP_OF = { main: "main", unscored: "unscored", lower: "lower", set_aside: "setAside" } as const;
 // What the last look found, with `job` in another group, or in none.
 function moved({ last }: InboxView, job: InboxEntry, to: "setAside" | null): LastLook | null {
   if (!last || !newInLook(job, last)) return last;
@@ -234,7 +234,7 @@ function moved({ last }: InboxView, job: InboxEntry, to: "setAside" | null): Las
 // A job saved out of the list leaves whichever group held it.
 export const viewWithout = (view: InboxView, job: InboxEntry): InboxView => ({
   ...view, last: moved(view, job, null),
-  main: dropped(view.main, job.id), lower: dropped(view.lower, job.id), setAside: job.group === "set_aside" ? counted(view.setAside, job, -1) : view.setAside,
+  main: dropped(view.main, job.id), unscored: dropped(view.unscored, job.id), lower: dropped(view.lower, job.id), setAside: job.group === "set_aside" ? counted(view.setAside, job, -1) : view.setAside,
 });
 export function pagesWithout(pages: AsidePages, id: string): AsidePages {
   const had = pages.pages.some((p) => p.jobs.some((j) => j.id === id));
@@ -244,7 +244,7 @@ export function pagesWithout(pages: AsidePages, id: string): AsidePages {
 // "Not for me": the job leaves where it was and heads Set aside, as removed by the user, where it can be found again.
 export const viewRemoved = (view: InboxView, job: InboxEntry): InboxView => ({
   ...view, last: moved(view, job, "setAside"),
-  main: dropped(view.main, job.id), lower: dropped(view.lower, job.id), setAside: job.group === "set_aside" ? view.setAside : counted(view.setAside, job, 1),
+  main: dropped(view.main, job.id), unscored: dropped(view.unscored, job.id), lower: dropped(view.lower, job.id), setAside: job.group === "set_aside" ? view.setAside : counted(view.setAside, job, 1),
 });
 export function pagesRemoved(pages: AsidePages, job: InboxEntry, { query, only, look }: AsideFilter, last: LastLook | null): AsidePages {
   const rest = pagesWithout(pages, job.id);
@@ -254,13 +254,16 @@ export function pagesRemoved(pages: AsidePages, job: InboxEntry, { query, only, 
   return { ...rest, pages: [{ total: first.total + 1, jobs: [removed(job), ...first.jobs] }, ...later.map((p) => ({ ...p, total: p.total + 1 }))] };
 }
 
-export const viewSeen = (view: InboxView, id: string, seen: boolean): InboxView => ({ ...view, main: marked(view.main, id, seen), lower: marked(view.lower, id, seen) });
+export const viewSeen = (view: InboxView, id: string, seen: boolean): InboxView => ({ ...view, main: marked(view.main, id, seen), unscored: marked(view.unscored, id, seen), lower: marked(view.lower, id, seen) });
 export const pagesSeen = (pages: AsidePages, id: string, seen: boolean): AsidePages => ({ ...pages, pages: pages.pages.map((p) => ({ ...p, jobs: marked(p.jobs, id, seen) })) });
 
 // Whether the user removed this job: it offers "Bring back" where other jobs offer Save and "Not for me".
 export const isRemoved = (job: Pick<InboxEntry, "setAside">) => job.setAside?.kind === "removed";
 
-export const allJobs = (groups: InboxGroups): InboxEntry[] => [...groups.main, ...groups.lower, ...groups.setAside];
+export const allJobs = (groups: InboxGroups): InboxEntry[] => [...groups.main, ...groups.unscored, ...groups.lower, ...groups.setAside];
+
+// How many jobs the person has not opened: the main group's and the unscored ones', whose rows the list always shows.
+export const unreadOf = (groups: Pick<InboxGroups, "main" | "unscored">): number => [...groups.main, ...groups.unscored].filter((j) => !j.seen).length;
 
 // The reasons offered under "Not for me" for one job: two or three things true of it that the person did not ask for.
 // Not "not this kind of role" for a title that is one of their roles, a level they chose, a company they follow, a

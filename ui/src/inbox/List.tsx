@@ -16,7 +16,7 @@ import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
 import { dayOf } from "../tracker/model.ts";
-import { asideLabel, closing, isRemoved, PROGRAM_ONLY, scoreState, sections, type ProgramOnly, type ScoreState } from "./model.ts";
+import { asideLabel, closing, isRemoved, PROGRAM_ONLY, scoreState, sections, unreadOf, type ProgramOnly, type ScoreState } from "./model.ts";
 import { ms, revealGroup } from "./motion.ts";
 
 // Latin text inside the Arabic page keeps Latin spacing and face, so it is tagged with its own language.
@@ -233,6 +233,7 @@ export function LookLine({ last, only, onOnly }: { last: LastLook; only: boolean
   const { t, count, lang } = useLang();
   const found = [
     last.main > 0 && count("inbox.look.forYou", last.main),
+    last.unscored > 0 && count("inbox.look.unscored", last.unscored),
     last.lower > 0 && count("inbox.look.lower", last.lower),
     last.setAside > 0 && count("inbox.look.aside", last.setAside),
     last.repeats > 0 && count("inbox.look.repeats", last.repeats),
@@ -282,8 +283,8 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
   const now = useNow();
   useRovingRows(scroller, selected);
   const { today, earlier } = sections(groups.main, now);
-  const unread = all.main.filter((j) => !j.seen).length;
-  const found = groups.main.length + groups.lower.length + (aside.total ?? groups.setAside.length);
+  const unread = unreadOf(all);
+  const found = groups.main.length + groups.unscored.length + groups.lower.length + (aside.total ?? groups.setAside.length);
 
   // Rows stagger in once, on the first paint. After that only a row new to the list (a new job, an Undo) animates.
   const [first, setFirst] = useState(true);
@@ -291,7 +292,7 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
     const timer = setTimeout(() => setFirst(false), 900);
     return () => clearTimeout(timer);
   }, []);
-  const isNew = useArrivals([...all.main, ...all.lower, ...all.setAside].map((j) => j.id));
+  const isNew = useArrivals([...all.main, ...all.unscored, ...all.lower, ...all.setAside].map((j) => j.id));
 
   // An opened group scrolls up to the top of the list once it has grown. A closed group draws no rows, once it has
   // finished closing: Set aside can hold thousands.
@@ -381,6 +382,15 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
               <span className="sect-n">{earlier.length}</span>
             </h3>
             <ul className="rows">{rows(earlier, true)}</ul>
+          </>
+        )}
+        {groups.unscored.length > 0 && (
+          <>
+            <h3 className="sect" data-sect="unscored">
+              {t("inbox.group.unscored")}
+              <span className="sect-n">{groups.unscored.length}</span>
+            </h3>
+            <ul className="rows">{rows(groups.unscored, true)}</ul>
           </>
         )}
         <div className="list-end" />

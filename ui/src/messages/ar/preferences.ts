@@ -4,6 +4,7 @@ import type { preferences as en } from "../en/preferences.ts";
 export const preferences: Record<keyof typeof en, string> = {
   "prefs.counts.label": "الوظائف التي وُجدت حتى الآن، حسب تفضيلاتك",
   "prefs.counts.main": "في قائمتك",
+  "prefs.counts.unscored": "لم يقرأها الذكاء الاصطناعي بعد",
   "prefs.counts.lower": "تطابق أقل",
   "prefs.counts.aside": "مستبعدة",
 

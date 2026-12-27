@@ -19,7 +19,7 @@ export function Empty({ status }: { status: Status | null }) {
   const { t, lang } = useLang();
   const client = useQueryClient();
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
-  const best = picks(inbox.data?.main ?? []);
+  const best = picks(inbox.data ? [...inbox.data.main, ...inbox.data.unscored] : []);
   const looking = readsTexts(status);
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
   const failed = () => {

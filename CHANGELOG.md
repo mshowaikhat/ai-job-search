@@ -19,6 +19,12 @@ on methodology files tell you which of your customized files a release touched, 
 
 Not released yet.
 
+- **The Inbox's main list holds jobs you can get.** The app now finds the years of experience a posting asks for, in
+  English and Arabic, before the AI has read it, so a job past your limit no longer waits at the top. A job for current
+  students is set aside when you said you are not one, whatever its score. If you look for an intern or entry-level job,
+  jobs for fresh graduates, or that ask for a year at most, move from Lower matches to the main list unless their match
+  is poor. While an AI is chosen, jobs it has not read yet are listed under "Not read by the AI yet", below the matches.
+  Jobs you saved or brought back stay where you put them.
 - **Only the app's own pages can use the app (security fix).** The app runs on your computer and always refused other
   computers. It did not check which web page a request came from, so in every version before this one a website open in
   the same browser could have sent the app a command, such as starting a search or changing a setting, while the app

@@ -55,7 +55,7 @@ function setup(inbox = JOBS, prefs: Record<string, unknown> = PREFS, followed: u
   const groups = () => readGroups(async (path) => (await call(path)).body);
   const counts = async () => {
     const g = await groups();
-    return { main: g.main.length, lower: g.lower.length, setAside: g.setAside.length };
+    return { main: g.main.length, unscored: g.unscored.length, lower: g.lower.length, setAside: g.setAside.length };
   };
   const idOf = async (title: string, company?: string) => {
     const g = await groups();
@@ -76,7 +76,7 @@ function setup(inbox = JOBS, prefs: Record<string, unknown> = PREFS, followed: u
 test("the counts a hypothetical grouping gives are the Inbox's own for the preferences and rules in effect", async () => {
   const { ws, counts } = setup();
   const now = await counts();
-  expect(now).toEqual({ main: 9, lower: 1, setAside: 7 });
+  expect(now).toEqual({ main: 9, unscored: 0, lower: 1, setAside: 7 });
   const store = open(ws.db, ws.repo);
   cleanups.push(() => store.db.close());
   const prefs = loadPreferences(ws.prefs);
@@ -94,13 +94,13 @@ test("the counts stay the Inbox's own when it lists a job the user removed and h
   const old = job("Graphic Designer", "Sample Bank", "Riyadh", { foundDaysAgo: 75, postedDaysAgo: 80 });
   const { call, counts, idOf, options, make } = setup([...JOBS, old]);
   const view = async () => (await call<PreferencesView>("/preferences")).body.counts;
-  expect(await counts()).toEqual({ main: 9, lower: 1, setAside: 7 });
+  expect(await counts()).toEqual({ main: 9, unscored: 0, lower: 1, setAside: 7 });
   expect(await view()).toEqual(await counts());
 
   // "Not for me": the job heads Set aside as removed, and is counted there as the Inbox counts it.
   const removed = await idOf("Data Analyst", "Sample Bank");
   expect((await call(`/jobs/${encodeURIComponent(removed)}/status`, "POST", { status: "skipped", reasons: ["other"] })).status).toBeLessThan(300);
-  expect(await counts()).toEqual({ main: 8, lower: 1, setAside: 8 });
+  expect(await counts()).toEqual({ main: 8, unscored: 0, lower: 1, setAside: 8 });
   expect(await view()).toEqual(await counts());
 
   // "Fewer like this" on it offers what sets jobs like it aside, each counted against the jobs still listed.
@@ -168,7 +168,7 @@ test("a change that moves one city of a job posted in several is counted as the 
   const { call, counts, groups, options } = setup([...JOBS, ...freight]);
   const rows = async (group: "main" | "setAside") => (await groups())[group].filter((j) => j.company === "Sample Freight").map((j) => [j.location, ...j.places].sort());
   const before = await counts();
-  expect(before).toEqual({ main: 10, lower: 1, setAside: 8 });
+  expect(before).toEqual({ main: 10, unscored: 0, lower: 1, setAside: 8 });
   expect([await rows("main"), await rows("setAside")]).toEqual([[["Riyadh"]], [["Abha", "Tabuk"]]]);
 
   // One city added: its copy joins the Riyadh row, so no row is added to the list and Set aside keeps the other.
@@ -299,7 +299,7 @@ test("Preferences reads the three groups and every rule with the jobs it covers;
   const off = (await call<Rule>("/rules", "POST", { match: { location: ["Riyadh"] } })).body;
   await call(`/rules/${off.id}`, "PATCH", { enabled: false });
   const view = (await call<PreferencesView>("/preferences")).body;
-  expect(view.counts).toEqual({ main: now.main - 2, lower: now.lower, setAside: now.setAside + 2 });
+  expect(view.counts).toEqual({ main: now.main - 2, unscored: 0, lower: now.lower, setAside: now.setAside + 2 });
   // The rule in use counts the jobs that come back without it; the one switched off, the jobs it would set aside.
   expect(view.rules.map((r) => [r.id, r.enabled, r.jobs])).toEqual([[off.id, false, 5], [inUse.id, true, 2]]);
 

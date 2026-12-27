@@ -183,6 +183,38 @@ export const ASIDE_REASONS: FixtureJob[] = [
 // The word lists keep "Data Entry Analyst"; the AI read it as another kind of role.
 export const ASIDE_VERDICTS = { "Data Entry Analyst": "drop" } as const;
 
+// A new graduate's Inbox while the AI has still to read three jobs: two good matches, two jobs for fresh graduates with a
+// weak score, a weak match that is not one, two unscored jobs they could get and one whose words ask for five years.
+const levelPosting = (asks: string) => `About the role
+You will join the data team in Riyadh, build dashboards and answer questions from departments with SQL.
+
+What you will do
+- Build and update dashboards for finance and operations.
+- Write SQL queries that answer questions from across the company.
+- Check the numbers with the people who use them, and explain what changed.
+- Present results to managers in Arabic and English.
+
+What we look for
+- ${asks}
+- Good SQL and a clear way of explaining numbers.
+- Fluent Arabic and English.`;
+const LEVEL_INBOX: FixtureJob[] = [
+  { title: "Data Analyst", company: "Example Co", location: "Riyadh", postedDaysAgo: 1, foundDaysAgo: 2, seen: true, description: levelPosting("A Bachelor's degree in a numerate field."),
+    score: { ...fits(78, [said("Matches your SQL and dashboard work", "يطابق خبرتك في SQL ولوحات المعلومات")]), years: "not_stated" } },
+  { title: "Business Intelligence Developer", company: "Sample Health", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 2, description: levelPosting("Up to two years of experience."),
+    score: { ...fits(61, [said("Power BI, which you know, is listed first", "يضع Power BI الذي تعرفه أولًا")]), years: 0 } },
+  { title: "Database Associate, Fresh Graduate", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 2, description: levelPosting("Fresh graduates are welcome."),
+    score: { ...fits(41, [said("Open to fresh graduates", "متاحة لحديثي التخرج")], [said("Mostly database upkeep", "معظمه صيانة قواعد البيانات")]), years: 0 } },
+  { title: "محلل بيانات حديث التخرج", company: "مثال للتقنية", location: "الرياض", postedDaysAgo: 3, foundDaysAgo: 2, description: levelPosting("Fresh graduates are welcome."),
+    score: { ...fits(36, [said("Open to fresh graduates", "متاحة لحديثي التخرج")], [said("Asks for tools new to you", "يطلب أدوات جديدة عليك")]), years: 0 } },
+  { title: "Marketing Data Analyst", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 4, foundDaysAgo: 2, description: levelPosting("A marketing degree."),
+    score: { ...fits(37, [said("You would build dashboards", "ستبني لوحات معلومات")], [said("Needs a marketing degree", "يتطلب شهادة في التسويق")]), years: "not_stated" } },
+  { title: "Data Analyst, Customer Reports", company: "Example Logistics", location: "Riyadh", postedDaysAgo: 0, foundDaysAgo: 0, description: levelPosting("A Bachelor's degree in any field.") },
+  { title: "Data Analyst, Operations", company: "Riyadh Digital Payments", location: "Riyadh", postedDaysAgo: 0, foundDaysAgo: 0, description: levelPosting("A Bachelor's degree in any field.") },
+  { title: "Data Analyst, Treasury", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 0, foundDaysAgo: 0, description: levelPosting("At least 5 years of experience in banking.") },
+];
+const LEVEL_WANTS = { roles: ["Data Analyst", "Business Intelligence Developer", "محلل بيانات"], experience: ["intern", "entry"], student: false };
+
 // A new graduate who asked for graduate programs: programs found today beside the usual list, three stating when they
 // close (in two days, in nine, and one that has closed), one whose board says it closed before its text was read, an
 // ordinary job that closes in five days, and a saved program whose closing date the Tracker shows as Apply by.
@@ -497,7 +529,7 @@ export function serveScenarios() {
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
   "normal", "updateNotice", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
-  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsUpdateCurrent", "settingsUpdateKnown", "settingsCost", "asideReasons",
+  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsUpdateCurrent", "settingsUpdateKnown", "settingsCost", "asideReasons", "level",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesInterestDoors", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff", "companiesHeld",
@@ -832,6 +864,8 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
     // A title that is none of the person's roles and one in another field: Set aside says why, job by job.
     asideReasons: { ...wants, prefs: { ...WANTS, student: false, maxYearsAsked: 3 }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS], titleVerdicts: ASIDE_VERDICTS },
+    // A graduate job with a weak score among the matches, and the jobs the AI has still to read on their own.
+    level: { ...normal, prefs: LEVEL_WANTS, inbox: LEVEL_INBOX, titleVerdicts: { "Database Associate, Fresh Graduate": "keep" }, skips: [], rules: [], tracker: undefined },
     settingsNoAi: { ...wants, scoring: undefined },
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },
