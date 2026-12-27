@@ -15,6 +15,16 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [1.6.0] - Saudi edition
+
+Not released yet.
+
+- **Only the app's own pages can use the app (security fix).** The app runs on your computer and always refused other
+  computers. It did not check which web page a request came from, so in every version before this one a website open in
+  the same browser could have sent the app a command, such as starting a search or changing a setting, while the app
+  was running. We found this in a review of our own code and know of no case where it was used. Requests from any other
+  website are now refused. You do not need to do anything after you update.
+
 ## [1.5.1] - Saudi edition
 
 Tag `saudi-v1.5.1`.
