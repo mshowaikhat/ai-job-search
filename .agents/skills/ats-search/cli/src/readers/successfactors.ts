@@ -1,6 +1,6 @@
 // SAP SuccessFactors Recruiting Marketing (RMK) career sites, read as plain HTML. No
 // authentication; see url-reference.md.
-import { ATTRS, MAX_PAGES, clean, closeTag, countryOf, decodeHtmlEntities, htmlFetch, htmlPage, htmlToText, morePages, saysRemote, text, visibleHtml, withCountryName } from "../helpers.js"
+import { ATTRS, MAX_PAGES, clean, closeTag, countryOf, decodeHtmlEntities, htmlFetch, htmlPage, htmlToText, morePages, saysRemote, text, visibleHtml, withCountryName, rowKey } from "../helpers.js"
 import { postingId, type InPlaces, type Posting, type Reader } from "../posting.js"
 
 // A board is `<rmk host>/<company id>`: the host is the company's own career-site domain and
@@ -191,8 +191,8 @@ async function readFrom(board: string, where: string, firstHtml: string): Promis
   let startrow = 0
   for (let n = 0; n < MAX_PAGES; n++) {
     const page = readPage(html, board, startrow)
-    const fresh = page.postings.filter((p) => !seen.has(p.id))
-    for (const p of fresh) seen.add(p.id)
+    const fresh = page.postings.filter((p) => !seen.has(rowKey(p)))
+    for (const p of fresh) seen.add(rowKey(p))
     postings.push(...fresh)
     startrow += page.size
     if (!morePages(page, startrow, fresh.length)) break

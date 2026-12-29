@@ -25,6 +25,7 @@
 import { WORK_MODES, type EmploymentType } from "./choices.ts";
 import type { Job } from "./db/index.ts";
 import type { Period, Preferences } from "./prefs.ts";
+import type { Verdict } from "./scoring/score.ts";
 import { containsPhrase, containsTerm, placeFit, statesPlace, workModeOf } from "./text.ts";
 
 export type FilterJob = Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> &
@@ -66,6 +67,18 @@ export function placeVerdict(job: Pick<FilterJob, "title" | "location" | "remote
   if (!statesPlace(job.location)) return "unknown";
   const fit = placeFit(job.location, allowed);
   return fit === "yes" ? "in" : fit === "broad" ? "broad" : fit === "no" ? "out" : "unknown";
+}
+
+// The AI's location verdict (score_verdicts.location) as the app reads it. The person's places decide what is a move, not
+// the AI: a FAIL on a job whose stated place is one of them is a PASS, and one that names only the region or country
+// around one, which the filter lets through, is a FLAG. With no places chosen the person looks anywhere, so a FAIL is a
+// FLAG. It stands on a job that states no place the app can read, and on a remote one that names a country outside the
+// places: there the posting's text is all that says where the person must be.
+export function locationVerdict(verdict: Verdict, location: string | null, allowed: readonly string[]): Verdict {
+  if (verdict !== "FAIL") return verdict;
+  if (allowed.length === 0) return "FLAG";
+  const fit = statesPlace(location) ? placeFit(location, allowed) : "unknown";
+  return fit === "yes" ? "PASS" : fit === "broad" ? "FLAG" : "FAIL";
 }
 
 function location(job: FilterJob, { locations: { allowed } }: Preferences): Outcome {

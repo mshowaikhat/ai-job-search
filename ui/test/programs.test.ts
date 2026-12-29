@@ -102,11 +102,27 @@ describe("each kind of programme: yes or no", () => {
   });
 
   test("yes adds each kind's searches to LinkedIn's roles, once, and only when there are roles", () => {
-    expect(searchRoles({ roles: ["Data Analyst"], graduatePrograms: true })).toEqual(["Data Analyst", "Graduate Program", "Development Program"]);
-    expect(searchRoles({ roles: ["Data Analyst"], tamheer: true })).toEqual(["Data Analyst", "Tamheer"]);
-    expect(searchRoles({ roles: ["Graduate Development Program"], graduatePrograms: true, tamheer: true })).toEqual(["Graduate Development Program", "Graduate Program", "Tamheer"]);
-    expect(searchRoles({ roles: ["Data Analyst"], graduatePrograms: false, tamheer: false })).toEqual(["Data Analyst"]);
-    expect(searchRoles({ roles: [], graduatePrograms: true })).toEqual([]);
+    expect(searchRoles({ roles: ["Data Analyst"], experience: [], graduatePrograms: true })).toEqual(["Data Analyst", "Graduate Program", "Development Program"]);
+    expect(searchRoles({ roles: ["Data Analyst"], experience: [], tamheer: true })).toEqual(["Data Analyst", "Tamheer"]);
+    expect(searchRoles({ roles: ["Graduate Development Program"], experience: [], graduatePrograms: true, tamheer: true })).toEqual(["Graduate Development Program", "Graduate Program", "Tamheer"]);
+    expect(searchRoles({ roles: ["Data Analyst"], experience: [], graduatePrograms: false, tamheer: false })).toEqual(["Data Analyst"]);
+    expect(searchRoles({ roles: [], experience: [], graduatePrograms: true })).toEqual([]);
+  });
+
+  test("a title that names only the level is worth a look for someone at that level, and off target for others", () => {
+    for (const title of ["Fresh Graduate", "Fresh Graduate Opportunities", "حديثي التخرج"]) {
+      expect(titleGate({ ...base, experience: ["entry"] })(title).tier).toBe("maybe");
+      expect(titleGate({ ...base, experience: ["senior"] })(title).tier).toBe("off_target");
+    }
+    expect(titleGate({ ...base, experience: ["entry"] })("Fresh Graduate Nurse").tier).toBe("off_target");
+  });
+
+  test("someone looking for a first job also gets its searches, and a later level adds none", () => {
+    expect(searchRoles({ roles: ["Data Analyst"], experience: ["intern", "entry"] })).toEqual(["Data Analyst", "Intern", "Trainee", "Fresh Graduate"]);
+    expect(searchRoles({ roles: ["Data Analyst"], experience: ["entry", "mid"] })).toEqual(["Data Analyst", "Fresh Graduate"]);
+    expect(searchRoles({ roles: ["Marketing Intern"], experience: ["intern"] })).toEqual(["Marketing Intern", "Trainee"]);
+    expect(searchRoles({ roles: ["Data Analyst"], experience: ["senior"] })).toEqual(["Data Analyst"]);
+    expect(searchRoles({ roles: [], experience: ["intern"] })).toEqual([]);
   });
 
   test("the preferences file holds each as true or false, and refuses anything else", () => {

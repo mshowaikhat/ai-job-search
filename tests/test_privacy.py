@@ -249,7 +249,8 @@ class StagedContentTests(PrivacyRepoFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_every_blocked_kind_is_refused(self):
-        for path in (*IGNORED_PERSONAL_FILES, "data/jobs.db", "state/app.sqlite3"):
+        for path in (*IGNORED_PERSONAL_FILES, "data/jobs.db", "state/app.sqlite3",
+                     "data/jobs.db-wal", "data/jobs.db-shm", "data/jobs.db-journal", "data/jobs.db.part"):
             with self.subTest(path=path):
                 self.stage(path, "personal\n")
                 self.assert_refused(path)
@@ -319,6 +320,15 @@ class StagedProblemsTests(unittest.TestCase):
                 self.assertEqual(len(self.staged_problems([path], [], None)), 1)
         for path in ("cv/main_example.tex", "cover_letters/cover_example.tex"):
             self.assertNotEqual(git(REPO, "check-ignore", "--no-index", "-q", path, check=False).returncode, 0)
+
+    def test_the_files_beside_the_jobs_file_are_ignored_as_it_is(self):
+        # The app writes to jobs.db-wal first, so it holds the newest jobs and choices.
+        for name in ("jobs.db", "jobs.db-wal", "jobs.db-shm", "jobs.db-journal",
+                     "backup/jobs.before-places.2026-01-01T00-00-00Z.db.part"):
+            with self.subTest(name=name):
+                path = f"profile/{name}"
+                self.assertEqual(git(REPO, "check-ignore", "--no-index", "-q", path, check=False).returncode, 0)
+                self.assertEqual(len(self.staged_problems([path], [], None)), 1)
 
     def test_a_path_matching_two_kinds_is_reported_once(self):
         self.assertEqual(len(self.staged_problems(["profile/jobs.db"], [], None)), 1)

@@ -1,6 +1,6 @@
 // Page judgements shared by every ladder rung. Pure: HTML in, verdict out.
 import { isAtsHost, matchUrl } from "../discover/ats.ts";
-import { arabicPlace, canonicalPlace, countryName } from "../text.ts";
+import { arabicPlace, canonicalPlace, countryName, joinPlaces } from "../text.ts";
 
 export type Page = { status: number | null; finalUrl: string; html: string };
 
@@ -400,9 +400,12 @@ export function jobAnchors(html: string, baseUrl: string): JobAnchor[] {
     if (!url) continue;
     const row = rows.get(url) ?? { url, title: "", closed: false };
     const after = beside(html, m.index + m[0].length);
-    if (!row.title) row.title = plainTitle(visibleText(m[2]!)).replace(NEW_WINDOW, "").trim();
+    const title = plainTitle(visibleText(m[2]!)).replace(NEW_WINDOW, "").trim();
+    // The same title and address again is the same job in another place: a list may have one row for each.
+    const again = row.title !== "" && title === row.title;
+    if (!row.title) row.title = title;
     // The link's own texts after its first (a card that wraps the title and its details), then the ones after it.
-    row.place ??= rowPlace([...textsOf(m[2]!).slice(1), ...after]) ?? undefined;
+    if (!row.place || again) row.place = joinPlaces([row.place, rowPlace([...textsOf(m[2]!).slice(1), ...after])]) ?? undefined;
     if (after.some((c) => CLOSED_BADGES.has(bare(c)))) row.closed = true;
     rows.set(url, row);
   }

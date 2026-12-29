@@ -139,22 +139,19 @@ test("the same posting seen twice, through tracking noise, is one job", () => {
   expect(jobCount(store)).toBe(1);
 });
 
-// apply.md Step 6b matches tracker rows on company and role, and an open match
-// is the same application: upstream holds one open row per company and role.
-// The second draft therefore adds no row and no seen_jobs.json entry, while the
-// DB keeps both postings as their own drafted jobs.
-test("two saved postings with one company and title both drafted share the one open tracker row", () => {
+// seen_jobs.json has one key per company and title, so the second posting adds a tracker row and no entry there.
+test("two saved postings with one company and title both drafted get a tracker row each", () => {
   const { store, tracker, seen } = setup();
   const riyadh = upsertJob(store, { ...JOB, url: "https://boards.greenhouse.io/acme/jobs/1001" }).id;
   const dhahran = upsertJob(store, { ...JOB, url: "https://boards.greenhouse.io/acme/jobs/1002", location: "Dhahran" }).id;
   for (const id of [riyadh, dhahran]) setStatus(store, id, "saved");
   setStatus(store, riyadh, "drafted");
-  const after = [read(tracker), read(seen)];
+  const after = [read(tracker), read(seen)] as const;
   setStatus(store, dhahran, "drafted");
 
-  expect([read(tracker), read(seen)]).toEqual(after);
-  expect(read(tracker).split("\n").filter(Boolean)).toHaveLength(2);
-  expect(read(tracker)).toContain(",https://boards.greenhouse.io/acme/jobs/1001,");
+  expect(read(tracker).startsWith(after[0])).toBe(true);
+  expect(read(tracker).slice(after[0].length)).toMatch(/^[^\n]*,Acme Riyadh,,Data Analyst,,,drafted,[^\n]*,https:\/\/boards\.greenhouse\.io\/acme\/jobs\/1002,\n$/);
+  expect(read(seen)).toBe(after[1]);
   expect(Object.keys(JSON.parse(read(seen)).seen)).toEqual(["acme-riyadh_data-analyst"]);
   expect([getStatus(store, riyadh), getStatus(store, dhahran)]).toEqual([null, null]);
   expect(getHistory(store, dhahran).at(-1)).toMatchObject({ from: "saved", to: "drafted" });

@@ -1,12 +1,16 @@
 // The rule shared by `bun run refresh` and the UI's check: with scoring.auto on (the default once an AI is chosen),
-// scoring starts after the check for at most scoring.perCheck queued jobs. Nothing is scored until the user chooses
+// scoring starts after the check for every queued job, or at most scoring.perCheck of them. Nothing is scored until the user chooses
 // an AI for scoring.
 import { expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fixtureJob } from "../scripts/fixture_workspace.ts";
 import { open, scoreRuns, upsertJob } from "../server/db/index.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { score, scoreAfterRefresh } from "../server/run.ts";
-import { tallyOf } from "../server/scoring/score.ts";
+import { autoScoring, tallyOf } from "../server/scoring/score.ts";
+import { applyChange, parseChange } from "../server/settings.ts";
 
 const prefs = (raw: object) => (parsePreferences(raw) as { ok: true; prefs: Preferences }).prefs;
 const CHOICE = { runtime: "claude", model: "sonnet", effort: "medium" };
@@ -30,11 +34,11 @@ function counting() {
   return { calls, run };
 }
 
-test("after a check, the chosen AI scores at most perCheck queued jobs, in the language asked for", async () => {
+test("after a check, the chosen AI scores every queued job, or at most perCheck of them, in the language asked for", async () => {
   const { calls, run } = counting();
   expect(await scoreAfterRefresh(queued(40), CHOSEN, { lang: "ar", run })).toEqual(["scoring with claude: 3 scored in 0 call(s)"]);
   expect(await scoreAfterRefresh(queued(2), prefs({ scoring: { ...CHOICE, perCheck: 8 } }), { lang: "en", run })).toHaveLength(1);
-  expect(calls).toEqual([{ choice: CHOICE, lang: "ar", limit: 24 }, { choice: { ...CHOICE, perCheck: 8 }, lang: "en", limit: 8 }]);
+  expect(calls).toEqual([{ choice: CHOICE, lang: "ar", limit: undefined }, { choice: { ...CHOICE, perCheck: 8 }, lang: "en", limit: 8 }]);
 });
 
 test("scoring.auto off, or --no-score, leaves the queue to the user; an empty queue says nothing", async () => {
@@ -63,6 +67,28 @@ test("score never picks a runtime: no choice and a chosen runtime that is not in
     runtime: "claude", report: { outcome: "stopped", problem: "not_installed", error: "claude is not installed", remaining: 2 },
   });
   expect(scoreRuns(store)).toEqual([]);
+});
+
+test("a 24 that setup wrote is no limit; one the person gave is, and so is any other number", () => {
+  const limit = (scoring: object) => autoScoring(prefs({ scoring: { ...CHOICE, ...scoring } }).scoring).perCheck;
+  expect([limit({ perCheck: 24 }), limit({ perCheck: 24, perCheckSet: true }), limit({ perCheck: 60 }), limit({ perCheck: null }), limit({})]).toEqual([null, 24, 60, null, null]);
+});
+
+test("Settings keeps a limit of 24 the person types, and takes the limit away when the box is emptied", () => {
+  const dir = mkdtempSync(join(tmpdir(), "per-check-"));
+  const path = join(dir, "preferences.json");
+  try {
+    writeFileSync(path, JSON.stringify({ scoring: { ...CHOICE, auto: true, perCheck: 24 } }));
+    const save = (scoring: object) => autoScoring(applyChange(path, parseChange({ scoring: { ...CHOICE, ...scoring } })).scoring);
+    expect(save({ auto: false })).toEqual({ on: false, perCheck: null });
+    expect(save({ auto: true, perCheck: 24, perCheckSet: true })).toEqual({ on: true, perCheck: 24 });
+    // Another AI keeps the limit.
+    expect(save({ model: "opus" })).toEqual({ on: true, perCheck: 24 });
+    expect(save({ perCheck: null, perCheckSet: false })).toEqual({ on: true, perCheck: null });
+    expect(JSON.parse(readFileSync(path, "utf8")).scoring).toEqual({ ...CHOICE, auto: true });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("scoring.auto and scoring.perCheck are checked like every preference", () => {

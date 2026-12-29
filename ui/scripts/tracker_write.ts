@@ -10,16 +10,13 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { canonicalStatus, columnIndex, NOTE_COMMA, parseTracker, trackerPath, type TrackerStatus } from "../server/tracker.ts";
+import { canonicalStatus, columnIndex, csvSafe, linkKeys, listsJob, NOTE_COMMA, parseTracker, trackerPath, type TrackerStatus } from "../server/tracker.ts";
 
 // /apply Step 6b's standard header, shared with /outcome Step 1.1.
 export const TRACKER_HEADER = [
   "date", "company", "sector", "role", "role_type", "channel", "status", "contact_person",
   "fit_rating", "notes", "cv_file", "cover_letter_file", "source", "deadline",
 ] as const;
-
-// /outcome's Tracker status vocabulary, legacy space spellings included.
-const FINAL_STATUSES = new Set(["hired", "rejected", "no_response", "offer_declined", "withdrawn", "no response", "offer declined"]);
 
 export const OPTIONAL_FIELDS = [
   "sector", "role_type", "channel", "contact_person", "fit_rating", "cv_file", "cover_letter_file", "deadline",
@@ -42,24 +39,24 @@ export interface DraftedWrite {
   job: TrackedJob;
   fields?: TrackerFields;
   today?: string;
+  // Whether a tracker file's text has an open line about this job. Left out, the job is matched on its own.
+  listed?: (text: string | null) => boolean;
 }
 
-export function writeDrafted({ repo, job, fields = {}, today = localDate() }: DraftedWrite): void {
+// Adds the job's line unless it has an open one. Refused, with neither file written, when the job would still have none.
+export function writeDrafted({ repo, job, fields = {}, today = localDate(), listed = listsJob([{ ...job, id: "", keys: linkKeys(job.url), status: null }], "") }: DraftedWrite): void {
   const trackerPath = join(repo, "job_search_tracker.csv");
   const seenPath = join(repo, "job_scraper", "seen_jobs.json");
   const tracker = readIfExists(trackerPath);
-  const nextTracker = withDraftedRow(tracker, job, fields, today);
-  if (nextTracker !== tracker) writeAtomic(trackerPath, nextTracker);
+  const nextTracker = withDraftedRow(tracker, job, fields, today, listed(tracker));
+  if (!listed(nextTracker)) throw new MoveRefused("gone", `job_search_tracker.csv would hold no line for ${job.title} (${job.url}); the job was left where it is`);
   const seen = readIfExists(seenPath);
   const nextSeen = withSeenEntry(seen, job, fields);
+  if (nextTracker !== tracker) writeAtomic(trackerPath, nextTracker);
   if (nextSeen !== seen) writeAtomic(seenPath, nextSeen);
 }
 
-// No tracker writer quotes a field and no reader unquotes one, so a comma, a
-// double quote or a line break would shift or split the row (gmail-sync.md Step 7a).
-export const csvSafe = (text: string) => text.replace(/\r\n|\r|\n/g, " ").replace(/[,"]/g, "").trim();
-
-function withDraftedRow(text: string | null, job: TrackedJob, fields: TrackerFields, today: string): string {
+function withDraftedRow(text: string | null, job: TrackedJob, fields: TrackerFields, today: string, open: boolean): string {
   const bom = text?.startsWith("﻿") ? "﻿" : "";
   const body = text?.slice(bom.length) ?? "";
   const eol = body.includes("\r\n") ? "\r\n" : "\n";
@@ -68,12 +65,9 @@ function withDraftedRow(text: string | null, job: TrackedJob, fields: TrackerFie
   let header = lines[0]!;
   if (!header.endsWith(",deadline")) header += ",deadline";
   const columns = header.split(",");
-  const at = (name: string) => {
-    const index = columns.indexOf(name);
-    if (index < 0) throw new Error(`job_search_tracker.csv header has no ${name} column`);
-    return index;
-  };
-  const [company, role, status] = [at("company"), at("role"), at("status")];
+  for (const name of ["company", "role", "status"]) {
+    if (!columns.includes(name)) throw new Error(`job_search_tracker.csv header has no ${name} column`);
+  }
 
   const values: Record<string, string> = {
     ...fields,
@@ -85,23 +79,15 @@ function withDraftedRow(text: string | null, job: TrackedJob, fields: TrackerFie
     source: job.url,
   };
   const row = columns.map((name) => csvSafe(values[name] ?? ""));
-  const open = lines.slice(1).some((line) => {
-    const cells = line.split(",");
-    return (
-      cells[company]?.trim().toLowerCase() === row[company]!.toLowerCase() &&
-      cells[role]?.trim().toLowerCase() === row[role]!.toLowerCase() &&
-      !FINAL_STATUSES.has(cells[status]?.trim().toLowerCase() ?? "")
-    );
-  });
   if (open && header === lines[0] && text !== null) return text;
   const out = [header, ...lines.slice(1)];
   if (!open) out.push(row.join(","));
   return bom + out.join(eol) + eol;
 }
 
-// A row as the Tracker showed it. `company`, `role` and `from` (its status) are sent with every change, so a row
-// changed elsewhere since is refused rather than overwritten.
-export type RowRef = { key: string; company: string; role: string; from: string };
+// A row as the Tracker showed it. `company`, `role`, `from` (its status) and `source` (its link, null for none) are
+// sent with every change, so a row changed elsewhere since is refused rather than overwritten.
+export type RowRef = { key: string; company: string; role: string; from: string; source?: string | null };
 export type TrackerMove = RowRef & { to: TrackerStatus };
 
 export class MoveRefused extends Error {
@@ -188,8 +174,10 @@ export function removeDrafted(repo: string, ref: RowRef): RowChange {
   })!;
 }
 
-// Undo: puts the file back as it was before `change`, when the row still reads as the change left it.
-export function restoreRow(repo: string, change: RowChange): void {
+// Undo: puts the file back as it was before `change`, when the row still reads as the change left it. A row taken
+// out or put back above it since has moved it, so it is then found by its text. Returns the key of the row as it is again, null when the
+// change had added it.
+export function restoreRow(repo: string, change: RowChange): string | null {
   const path = trackerPath(repo);
   const text = readIfExists(path);
   if (text === null) throw new MoveRefused("gone", "job_search_tracker.csv does not exist");
@@ -197,23 +185,22 @@ export function restoreRow(repo: string, change: RowChange): void {
   const lines = text.slice(table.bom.length).split(table.eol);
   const ended = lines.at(-1) === "";
   if (ended) lines.pop();
-  const at = change.index + 1;
-  if (change.after === null) lines.splice(Math.min(at, lines.length), 0, change.before!);
-  else if (lines[at] !== change.after) throw new MoveRefused("changed", `row-${change.index + 1} has changed since`);
+  let at = Math.min(change.index + 1, lines.length);
+  if (change.after !== null && lines[at] !== change.after) {
+    at = lines.indexOf(change.after, 1);
+    if (at < 0 || at !== lines.lastIndexOf(change.after)) throw new MoveRefused("changed", `row-${change.index + 1} has changed since`);
+  }
+  if (change.after === null) lines.splice(at, 0, change.before!);
   else if (change.before === null) lines.splice(at, 1);
   else lines[at] = change.before;
   writeAtomic(path, table.bom + lines.join(table.eol) + (ended ? table.eol : ""));
+  return change.before === null ? null : `row-${at}`;
 }
 
-// The open row for a company and role, as writeDrafted finds or writes it: its key and its line.
-export function openRow(repo: string, company: string, role: string): { key: string; index: number; line: string } | null {
+// The file's data lines, the first being row-1.
+export function trackerLines(repo: string): string[] {
   const text = readIfExists(trackerPath(repo));
-  if (text === null) return null;
-  const table = parseTracker(text);
-  const [c, r, s] = [columnIndex(table, "company"), columnIndex(table, "role"), columnIndex(table, "status")];
-  const same = (a: string | undefined, b: string) => (a ?? "").trim().toLowerCase() === csvSafe(b).toLowerCase();
-  const index = table.rows.findIndex((row) => same(row[c], company) && same(row[r], role) && !FINAL_STATUSES.has((row[s] ?? "").trim().toLowerCase()));
-  return index < 0 ? null : { key: `row-${index + 1}`, index, line: table.rows[index]!.join(",") };
+  return text === null ? [] : parseTracker(text).rows.map((row) => row.join(","));
 }
 
 // tools/rank_state.save_state: json.dump(indent=2, ensure_ascii=False) plus a

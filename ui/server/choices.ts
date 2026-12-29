@@ -7,6 +7,22 @@ export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
 // The career stages a user looks for. A title that names another stage is set aside.
 export const EXPERIENCE_LEVELS = ["intern", "entry", "mid", "senior"] as const;
 export type ExperienceLevel = (typeof EXPERIENCE_LEVELS)[number];
+// The most years of experience a posting for each stage asks for; null is no limit.
+const LEVEL_YEARS: Record<ExperienceLevel, number | null> = { intern: 0, entry: 2, mid: 5, senior: null };
+// The user's own answer for years: a limit, or "none" when they took the one of their stages away.
+export type YearsChoice = number | "none";
+// The years of experience past which a posting's score is held down (scoring/score.ts yearsCeiling): the user's own
+// answer, else the limit of their stages. Null is no limit.
+export function yearsLimit({ experience, maxYearsAsked }: { experience: readonly ExperienceLevel[]; maxYearsAsked?: YearsChoice }): number | null {
+  return maxYearsAsked === undefined ? levelYears(experience) : maxYearsAsked === "none" ? null : maxYearsAsked;
+}
+// The limit of the highest stage chosen. Null is no limit: no stage chosen, or senior among them.
+export function levelYears(experience: readonly ExperienceLevel[]): number | null {
+  const top = EXPERIENCE_LEVELS.findLast((level) => experience.includes(level));
+  return top === undefined ? null : LEVEL_YEARS[top];
+}
+// Whether the person looks for a first job: an internship or an entry-level one.
+export const seeksEntry = (experience: readonly ExperienceLevel[]): boolean => experience.includes("intern") || experience.includes("entry");
 // Where the work happens. An empty preference allows all three.
 export const WORK_MODES = ["onsite", "hybrid", "remote"] as const;
 export type WorkMode = (typeof WORK_MODES)[number];
@@ -19,8 +35,12 @@ export type BrowserWindow = (typeof BROWSER_WINDOWS)[number];
 // A removal's reason in the person's own words is one short line: it goes to the AI as data, so it is kept short. The
 // Inbox's field stops at it too.
 export const MAX_SKIP_NOTE = 120;
-// The most jobs one look scores by itself when the user has set no number of their own.
-export const PER_CHECK = 24;
+// The most jobs one look scores by itself is the person's own number, and there is no limit without one. Setup used to
+// write 24 for everyone, so a stored 24 counts as chosen only with `perCheckSet`, which is written with every number the
+// person gives.
+const SETUP_PER_CHECK = 24;
+export const chosenPerCheck = (perCheck: number | undefined, set: boolean | undefined): number | undefined =>
+  perCheck === SETUP_PER_CHECK && !set ? undefined : perCheck;
 // The most years of experience the AI may read a posting as asking for, and the highest limit a user may set.
 export const MAX_YEARS = 60;
 

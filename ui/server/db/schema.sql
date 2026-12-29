@@ -64,6 +64,14 @@ CREATE TABLE IF NOT EXISTS jobs (
   -- 1 while the title is only the kind of offer a Telegram post named ("Internship Program", telegram-search's row with
   -- no role): the posting's own title replaces it once, when the enrich step reads one (db saveTitle).
   title_from_kind INTEGER NOT NULL DEFAULT 0 CHECK (title_from_kind IN (0, 1)),
+  -- 1 once the job was judged in the user's places, and from then on: such a job is set aside for its place, never
+  -- deleted for it (db OUT_OF_PLACE). NULL for a job stored before this was noted.
+  was_in_place INTEGER CHECK (was_in_place IN (0, 1)),
+  -- What the posting's own words say of its level, read by code (level.ts): the fewest years of experience it asks for,
+  -- NULL when it does not say or is unclear, and whether it is for fresh graduates. The AI's reading of the years
+  -- (job_scores.years_asked) wins once it has read them.
+  years_stated INTEGER,
+  for_graduates INTEGER CHECK (for_graduates IN (0, 1)),
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);
@@ -99,7 +107,16 @@ CREATE TABLE IF NOT EXISTS derived_state (
   student INTEGER CHECK (student IN (0, 1)),
   -- The most years of experience a posting may ask for in those preferences, or NULL for no limit. A score that
   -- arrives later is grouped by it (inboxEntry).
-  max_years INTEGER CHECK (max_years >= 0)
+  max_years INTEGER CHECK (max_years >= 0),
+  -- The years past which a job's score is held down in those preferences (choices.ts yearsLimit), or NULL for no limit.
+  years_limit INTEGER CHECK (years_limit >= 0),
+  -- The places in those preferences, a JSON list; empty is anywhere. The AI's location verdict is read against them
+  -- (filters.ts locationVerdict).
+  places TEXT CHECK (places IS NULL OR json_valid(places)),
+  -- 1 when those preferences look for an intern or entry-level job (choices.ts seeksEntry).
+  entry INTEGER CHECK (entry IN (0, 1)),
+  -- 1 when an AI is chosen for scoring in those preferences: a job with no score yet is then listed on its own.
+  scoring INTEGER CHECK (scoring IN (0, 1))
 );
 
 -- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text
@@ -231,7 +248,9 @@ CREATE TABLE IF NOT EXISTS source_runs (
   -- (filters.ts placeVerdict); a job that states no place counts only when the source lists only jobs of the places.
   -- NULL when the user chose no places.
   board INTEGER,
-  in_places INTEGER
+  in_places INTEGER,
+  -- The process that made the run (server/elsewhere.ts): one that is gone left its unfinished runs behind.
+  pid INTEGER
 );
 CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id);
 
@@ -366,6 +385,8 @@ CREATE TABLE IF NOT EXISTS score_runs (
   tokens_out INTEGER,
   -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
   purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers', 'describe')),
+  -- As source_runs.pid.
+  pid INTEGER,
   CHECK ((outcome IS NULL) = (finished_at IS NULL)),
   CHECK ((outcome IS 'error') = (error IS NOT NULL))
 );
@@ -376,7 +397,9 @@ CREATE TABLE IF NOT EXISTS score_runs (
 -- gaps are in summary_lang (a score from before both were asked for) or English (/rank's). years_read is 1 once the AI
 -- was asked the fewest years of experience the posting asks for: years_asked is then that number, or NULL when the
 -- posting does not say. A score from before that, or taken from /rank, has years_read 0. A file from before these two
--- columns is rebuilt by db/index.ts (addScoreYears), since the check that ties them cannot be added in place.
+-- columns is rebuilt by db/index.ts (addScoreYears), since the check that ties them cannot be added in place. The row
+-- keeps the score as it was given: the hold for asking more years than the person's limit is put on as it is read
+-- (db/index.ts holdYears).
 CREATE TABLE IF NOT EXISTS job_scores (
   job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
   run_id INTEGER NOT NULL REFERENCES score_runs(id),
@@ -500,6 +523,25 @@ CREATE TABLE IF NOT EXISTS job_pictures (
   file TEXT,
   type TEXT,
   error TEXT
+);
+
+-- What the "check again" notice (recheck.ts) remembers: one row per notice, written when the app first opens this file.
+-- `since` is that moment: only what an earlier version did before it is offered. `older` is 0 for a file
+-- this version made, since no earlier version hid anything in it. `asked` holds, per group, when the person asked for it to be checked again and how many it had
+-- then: { "<group>": { "at": "...", "total": 3 } }. What each group holds is read from the jobs and runs themselves.
+CREATE TABLE IF NOT EXISTS rechecks (
+  notice TEXT PRIMARY KEY,
+  since TEXT NOT NULL,
+  older INTEGER NOT NULL CHECK (older IN (0, 1)),
+  asked TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(asked))
+);
+
+-- When the last look for new jobs that worked read its sources: the jobs first seen in between are what it found
+-- (db/index.ts lastLook). One row, replaced by the next look.
+CREATE TABLE IF NOT EXISTS last_look (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  started_at TEXT NOT NULL,
+  ended_at TEXT NOT NULL
 );
 
 PRAGMA user_version = 1;

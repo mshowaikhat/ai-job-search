@@ -4,6 +4,7 @@ import type { preferences as en } from "../en/preferences.ts";
 export const preferences: Record<keyof typeof en, string> = {
   "prefs.counts.label": "الوظائف التي وُجدت حتى الآن، حسب تفضيلاتك",
   "prefs.counts.main": "في قائمتك",
+  "prefs.counts.unscored": "لم يقرأها الذكاء الاصطناعي بعد",
   "prefs.counts.lower": "تطابق أقل",
   "prefs.counts.aside": "مستبعدة",
 
@@ -37,6 +38,9 @@ export const preferences: Record<keyof typeof en, string> = {
   "prefs.pay.none": "بلا حد أدنى",
   "prefs.years.label": "سنوات الخبرة",
   "prefs.years.hint": "تُستبعد الوظائف المقيّمة التي تطلب أكثر، وتبقى التي لا تذكرها.",
+  "prefs.years.fromLevels": "هذا الحد من مستوياتك. الوظائف التي تطلب أكثر تحصل على تقييم أقل. أفرغ الخانة لإزالة الحد.",
+  "prefs.years.off": "لا ينخفض تقييم أي وظيفة بسبب السنوات التي تطلبها.",
+  "prefs.years.useLevels": "استخدم حدّ مستوياتك ({n})",
   "prefs.years.unit": "سنوات كحد أقصى",
   "prefs.years.none": "بلا حد",
   "prefs.keepOne": "يجب أن يبقى خيار واحد.",

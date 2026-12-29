@@ -139,7 +139,7 @@ describe("after a look", () => {
     expect(why("Business Developer")).toEqual({ tier: "off_target", why: { code: "judged_drop", term: null } });
     expect(why("Senior Cloud Engineer")!.why.code).toBe("stage");
     // A kept job is listed, so the text step reads it.
-    expect(inboxGroups(store).main.map((j) => j.title)).toContain("Emerging Talent Trainee 2026");
+    expect(inboxGroups(store).unscored.map((j) => j.title)).toContain("Emerging Talent Trainee 2026");
     // Each call is a run with its purpose, tokens and cost.
     expect(scoreRuns(store).map((r) => ({ purpose: r.purpose, jobs: r.jobs, outcome: r.outcome, costUsd: "costUsd" in r ? r.costUsd : null }))).toEqual([
       { purpose: "titles", jobs: 4, outcome: "ok", costUsd: 0.001 },

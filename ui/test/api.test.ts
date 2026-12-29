@@ -310,9 +310,12 @@ test("with LinkedIn on, a check stores the LinkedIn page a followed company's ow
   const check = () => events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
   expect((await row()).linkedinUrl).toBeNull();
   await check();
+  // The company's own page is read once the check has said it is done.
+  await api.settled();
   expect((await row()).linkedinUrl).toBe(page);
   const looks = opened.length;
   await check();
+  await api.settled();
   expect(opened).toHaveLength(looks);
 });
 
@@ -848,14 +851,14 @@ const CHOICE = { runtime: "claude", model: "haiku", effort: null } as const;
 const TEXT = "A data analyst role building SQL models and dashboards for the retail team. ".repeat(8);
 const withText = (n: number) => ({ ...fixtureJob(n), description: TEXT });
 
-test("a check scores its new jobs after its sources, once, at most perCheck of them, only through the injected scorer", async () => {
+test("a check scores its new jobs after its sources, once, all of them with no limit set, only through the injected scorer", async () => {
   const finds: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [withText(7), withText(8)] }) };
-  const { ws } = setup({ scoring: CHOICE });
-  const asked: { queued: number; lang: string; limit?: number; ids?: readonly string[] }[] = [];
+  const { ws } = setup({ scoring: CHOICE, prefs: { experience: ["mid"] } });
+  const asked: { queued: number; lang: string; limit?: number; ids?: readonly string[]; yearsLimit?: number | null }[] = [];
   const api = createApi(ws, {
     ...fakeDeps(() => [finds]),
-    score: async (store, _pref, { lang, limit, ids }) => {
-      asked.push({ queued: scoringQueue(store).length, lang, limit, ids });
+    score: async (store, _pref, { lang, limit, ids, yearsLimit }) => {
+      asked.push({ queued: scoringQueue(store).length, lang, limit, ids, yearsLimit });
       return { runtime: "claude", report: { outcome: "nothing", ...tallyOf({ remaining: 2 }) } };
     },
   });
@@ -866,7 +869,7 @@ test("a check scores its new jobs after its sources, once, at most perCheck of t
     (e) => e.type === "scoring" && e.run.finished !== null,
     () => scored.request("/api/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: "ar" }) }),
   );
-  expect(asked).toEqual([{ queued: 2, lang: "ar", limit: 24, ids: undefined }]);
+  expect(asked).toEqual([{ queued: 2, lang: "ar", limit: undefined, ids: undefined, yearsLimit: 5 }]);
   // The check ends first; scoring is a run of its own after it.
   const order = seen.filter((e) => e.type === "refresh" || e.type === "scoring").map((e) => `${e.type}:${e.run.finished ? "end" : "on"}`);
   expect(order.indexOf("refresh:end")).toBeLessThan(order.indexOf("scoring:on"));
@@ -959,7 +962,7 @@ test("each job's state reaches the page, ids score one job, and a stop names its
     expect(runs.map((r) => r.states[a!])).toEqual(["queued", "scoring", "scored", "scored"]);
     expect(runs.at(-1)).toMatchObject({ jobs: 1, read: 1, scored: 1, finished: { outcome: "error", problem: "limit" } });
     const queue = (await (await scorer.request("/api/score")).json()) as ScoringQueue;
-    expect(queue).toMatchObject({ queued: [a], auto: { on: true, perCheck: 24 }, failed: [] });
+    expect(queue).toMatchObject({ queued: [a], auto: { on: true, perCheck: null }, failed: [] });
     expect(queue.waitingText).toContain(b!);
   } finally {
     log.mockRestore();
@@ -1279,7 +1282,8 @@ test("a check's ending says where the jobs it found went, not only how many it f
   const status = (await (await app.request("/api/status")).json()) as Status;
   expect(status.activity).toMatchObject({ phase: "done", found: 3 });
   const landed = status.activity.phase === "done" ? status.activity.landed : null;
-  expect(landed?.main).toBe(1);
+  // An AI is chosen and has not read it: it waits on its own, not among the matches.
+  expect(landed).toMatchObject({ main: 0, unscored: 1 });
   expect(landed!.lower + landed!.setAside + landed!.notListed).toBe(2);
 });
 
@@ -1311,7 +1315,7 @@ test("a check with scoring.auto off goes checking, reading postings, done, and i
   expect(checking[0]).toMatchObject({ portals: ["linkedin-search"], companies: { done: 0, of: 1 }, searches: { done: 0, of: 4 } });
   expect(checking.map((a) => a.phase === "checking" && a.searches.done)).toEqual(expect.arrayContaining([1, 2, 3, 4]));
   // Both new jobs reached the list.
-  expect(phases.at(-1)).toMatchObject({ phase: "done", ok: true, found: 2, read: 1, scored: 0, remaining: 2, waitingText: 0, landed: { main: 2, lower: 0, setAside: 0, notListed: 0 } });
+  expect(phases.at(-1)).toMatchObject({ phase: "done", ok: true, found: 2, read: 1, scored: 0, remaining: 2, waitingText: 0, landed: { main: 0, unscored: 2, lower: 0, setAside: 0, notListed: 0 } });
   const status = (await (await app.request("/api/status")).json()) as Status;
   expect(status.scoring.run).toBeNull();
 });

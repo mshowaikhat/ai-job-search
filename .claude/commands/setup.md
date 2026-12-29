@@ -33,7 +33,7 @@ Many people running setup are not technical. Every question follows this shape:
 
 Ask in the language saved at question 1. Where this file gives Arabic wording, use it as written; translate the rest plainly. If `"beginner": true` was saved, keep every explanation short and simple.
 
-**Never ask the same thing twice.** Before each question, check the answers file and the conversation. If the user already said it (for example their cities while describing their CV), read it back in one line ("You said Riyadh or the Eastern Province. Right?") instead of asking again.
+**Never ask the same thing twice.** Before each question, check the conversation, `answered` in `profile/setup.json` and today's values (see "How answers are saved"). If the user already said it (for example their cities while describing their CV), read it back in one line ("You said Riyadh or the Eastern Province. Right?") instead of asking again.
 
 ### In groups, all at once or one at a time
 
@@ -60,13 +60,20 @@ The user may reply with numbers and choices ("11: Riyadh and Jeddah, 14: 9000"),
 
 ## How answers are saved
 
-Every answer goes into one file, `profile/setup-answers.json`, keyed by the question id in the heading (`language`, `roles`, ...). After each answer, write the whole file again with the new answer added (read it first if it exists, keep the other answers), then run:
+Every answer goes into one file, `profile/setup-answers.json`, keyed by the question id in the heading (`language`, `roles`, ...). After each answer, add it to the file (read it first if it exists, and keep what it holds), then run:
 
 ```bash
 ./ui/scripts/bunrun.cmd scripts/setup_apply.ts
 ```
 
 It checks the answers with the app's own rules, writes every file the app reads (`profile/preferences.json`, `profile/followed_companies.json`, the scheduled task, the shortcut, the private profile files) and prints in plain words what it wrote, what it could not do and which questions are still open. Tell the user anything it could not do. If it says "Nothing was written", fix the answer it names and run it again. Never write `profile/preferences.json` or `profile/followed_companies.json` yourself, never edit a tracked file, and never use `sed` or a script of your own on any file.
+
+**An answer is applied once, then `setup_apply.ts` takes it out of the file.** The file is not a record of what the user chose: they change their choices in the app and through `/apply` afterwards. Today's values are in `profile/preferences.json`, `profile/followed_companies.json` and the profile copies under `profile/`, and `answered` in `profile/setup.json` lists the questions already settled. So:
+
+- Write only what the user answered in this conversation. Never put back an answer from an earlier run, and never copy one out of `setup-answers.old.json`. Failure example: the user asks to change the browser window, and you write the old places and companies again with it, so the city they added since is gone.
+- To change a list, start from today's list: "add Jeddah" is today's places plus Jeddah. `companies` holds only the companies named now; the ones already followed stay, and one the user unfollowed is followed again only when they name it.
+- List a draft in `profile.files` again when you change it.
+- If it says the file held answers of an earlier setup, nothing was changed: write what the user answered now again and run the same command.
 
 A finished answers file, for a made-up person (setup_apply.ts and its tests read this block):
 
@@ -112,7 +119,7 @@ A finished answers file, for a made-up person (setup_apply.ts and its tests read
     "notFollowed": [{ "name": "Example Holding", "reason": "no careers page was found and you chose to skip it" }]
   },
   "scoring": { "runtime": "claude", "model": "sonnet", "effort": "medium" },
-  "scheduledScoring": { "auto": true, "perCheck": 24 },
+  "scheduledScoring": { "auto": true },
   "schedule": { "cadence": "weekdays", "time": "18:00", "notify": true },
   "browser": "headless",
   "browseExtension": false,
@@ -126,7 +133,7 @@ A company with no careers page that the user follows on LinkedIn alone is `{ "na
 
 1. Language (`language`, from the first message, not asked), 2. Your level (`beginner`), 3. Your profile (`profile`), 4. CV location (`cvLocation`), 5. Career goals (`careerGoals`), 6. Roles (`roles`), 7. Experience (`experience`), 8. Student (`student`), 9. Graduate programs (`graduatePrograms`), 10. Tamheer (`tamheer`), 11. Places (`places`), 12. Work mode (`workModes`), 13. Job types (`employmentTypes`), 14. Pay (`pay`), 15. Titles to leave out (`leaveOut`), 16. LinkedIn (`linkedin`), 17. Companies (`companies`), 18. Scoring (`scoring`), 19 to 23, shown as defaults in one summary: 19. Scoring after automatic checks (`scheduledScoring`), 20. Schedule (`schedule`), 21. Browser window (`browser`), 22. Browse extension (`browseExtension`), 23. Desktop shortcut (`shortcut`). Then Step 3 and Step 4 finish.
 
-If `$ARGUMENTS` contains `--section <id>` (any id above, such as `--section companies`), ask only that question, save it, run `setup_apply.ts`, confirm in one line and stop. If `profile/setup.json` says setup is complete and no section was given, ask whether they want to change one part (list the 23 by name) or start over.
+If `$ARGUMENTS` contains `--section <id>` (any id above, such as `--section companies`), ask only that question, with today's value read back first, save it, run `./ui/scripts/bunrun.cmd scripts/setup_apply.ts --section <id>` with the same id, confirm in one line and stop. It changes only what that question asks about. If `profile/setup.json` says setup is complete and no section was given, ask whether they want to change one part (list the 23 by name) or go through everything again. Going through everything starts from today's values: show them as the recommended answers, the five defaults of questions 19 to 23 included, save only what the user changes, and end with `--finish` as Step 4 says. Once setup is complete, the facts no longer change a profile line that is filled: to change the profile, the CV place or the goals, write a draft from the private copy with the lines changed, keep every section it has, and save it as `profile` (with `--section profile` for one part).
 
 **On every run**, including a `--section` run, check where `origin` points, because the profile can be pushed from this folder at any time (see "Where this copy would publish" below).
 
@@ -781,14 +788,14 @@ Questions 19 to 23 are not asked. Each has the default below, the answer this fi
 
 | Question | Default saved | What it does on the computer |
 |---|---|---|
-| 19. `scheduledScoring` | `{ "auto": true, "perCheck": 24 }`; `{ "auto": true }` when `scoring` is `null` | nothing |
+| 19. `scheduledScoring` | `{ "auto": true }` | nothing |
 | 20. `schedule` | `{ "cadence": "weekdays", "time": "18:00", "notify": true }` | adds a Windows scheduled task |
 | 21. `browser` | `"headless"`; `"visible"` when the user said yes at question 17 to reading a company's page in a window they can see | nothing |
 | 22. `browseExtension` | `false` | nothing |
 | 23. `shortcut` | `true` | puts a shortcut on the desktop |
 
 > **The rest is set to what most people pick. Change any?**
-> 1. **Scoring after each check:** on, up to 24 new jobs per check. Each check then uses part of your AI plan.
+> 1. **Scoring after each check:** on, for every new job that could fit. Each check then uses part of your AI plan. The first check finds the most, so it uses the most; you can stop it in the app and keep the scores so far.
 > 2. **Automatic checks:** Sunday to Thursday at 18:00, with a Windows notification when a new job fits. This adds a scheduled task to Windows on this computer. It runs only while the computer is on.
 > 3. **Browser window:** checks stay in the background, and no window opens on your screen.
 > 4. **The AI using your own browser in chats:** off.
@@ -797,7 +804,7 @@ Questions 19 to 23 are not asked. Each has the default below, the answer this fi
 > Reply "yes" to keep them all, or the numbers you want to change.
 
 > **ضبطتُ الباقي على ما يختاره معظم الناس. هل تريد تغيير شيء؟**
-> 1. **التقييم بعد كل بحث:** مفعّل، حتى 24 وظيفة جديدة في كل بحث. وكل بحث يستهلك عندها جزءًا من اشتراكك في الذكاء الاصطناعي.
+> 1. **التقييم بعد كل بحث:** مفعّل، لكل وظيفة جديدة قد تناسبك. وكل بحث يستهلك عندها جزءًا من اشتراكك في الذكاء الاصطناعي. البحث الأول يجد أكثر الوظائف فيستهلك أكثر، ويمكنك إيقافه في التطبيق وتبقى التقييمات التي تمّت.
 > 2. **البحث التلقائي:** من الأحد إلى الخميس الساعة 18:00، مع إشعار من Windows عند وجود وظيفة جديدة تناسبك. يضيف هذا مهمة مجدولة إلى Windows على هذا الجهاز، ولا تعمل إلا والجهاز يعمل.
 > 3. **نافذة المتصفح:** يبقى البحث في الخلفية، ولا تُفتح أي نافذة على شاشتك.
 > 4. **استخدام الذكاء الاصطناعي لمتصفحك في المحادثات:** مغلق.
@@ -807,7 +814,7 @@ Questions 19 to 23 are not asked. Each has the default below, the answer this fi
 
 Fit each line to the default it shows: with `scoring` `null`, line 1 says "on, once you choose an AI for scoring"; with `"visible"`, line 3 says a window may open during a check, and names the company whose page needs it (question 21 says why). Lines 2 and 5 name what is added to the computer, so keep them whole: nothing is installed or scheduled that the user was not told about here. Under the summary, say question 21's one line about **Pages closed to apps**.
 
-On "yes", save the five defaults with the other answers. For each number the user names, ask that question as its section below says, and save their answer instead of the default. `setup_apply.ts` then adds the scheduled task and the shortcut, and prints the next check: show that line.
+On "yes", save the five defaults with the other answers. When setup was already complete, the summary shows today's values instead, and a "yes" saves none of them. For each number the user names, ask that question as its section below says, and save their answer instead of the default. `setup_apply.ts` then adds the scheduled task and the shortcut, and prints the next check: show that line.
 
 ### 19. Scoring after automatic checks (`scheduledScoring`)
 
@@ -817,17 +824,17 @@ When `scoring` is `null`, do not ask: save `{ "auto": true }` and say in one lin
 
 > **After each check, should the AI score the new jobs on its own?**
 > What this means for you: scores are ready when you open the Inbox, but each check uses some of your AI plan. With a limit, the rest wait in the Inbox until you press its Score button.
-> 1. **Yes, up to 24 jobs per check** *(recommended)*
-> 2. Yes, up to another number: tell me
+> 1. **Yes, all of them** *(recommended)*
+> 2. Yes, up to a number per check: tell me
 > 3. No, only when I press Score in the Inbox
 
 > **بعد كل بحث، هل يقيّم الذكاء الاصطناعي الوظائف الجديدة تلقائيًا؟**
 > ماذا يعني هذا لك: تكون التقييمات جاهزة حين تفتح الوارد، لكن كل بحث يستهلك جزءًا من اشتراكك. مع الحد الأقصى تنتظر البقية في الوارد حتى تضغط زر «قيّم» فيه.
-> 1. **نعم، حتى 24 وظيفة في كل بحث** *(موصى به)*
-> 2. نعم، حتى عدد آخر: أخبرني به
+> 1. **نعم، كلها** *(موصى به)*
+> 2. نعم، حتى عدد معيّن في كل بحث: أخبرني به
 > 3. لا، فقط عندما أضغط «قيّم» في الوارد
 
-Save `{ "auto": true, "perCheck": 24 }`, `{ "auto": true, "perCheck": <n> }` or `{ "auto": false }`.
+Save `{ "auto": true }`, `{ "auto": true, "perCheck": <n>, "perCheckSet": true }` for the number the user names, or `{ "auto": false }`. Never save a limit the user did not name.
 
 ### 20. Schedule (`schedule`)
 
@@ -966,7 +973,7 @@ The facts, all optional, each left as the template has it when absent:
 }
 ```
 
-`null`, or an empty list, means the user left it out: the line, and a section with nothing left, go. **Never write a guess.** If the user did not say it and the CV text does not, it is not in the facts. A `sections` entry with items fills that section; with `[]` it removes it, the `\section` block of the same name in `cv/main_example.tex` too ("Awards" is its "Honors and Awards"). A projects, certifications, publications, awards or references section still all placeholders is left out once its draft is written or setup finishes.
+`null`, or an empty list, means the user left it out: the line, and a section with nothing left, go. **Never write a guess.** If the user did not say it and the CV text does not, it is not in the facts. A `sections` entry with items fills that section; with `[]` it removes it while it is still unfilled, the `\section` block of the same name in `cv/main_example.tex` too ("Awards" is its "Honors and Awards"). A projects, certifications, publications, awards or references section still all placeholders is left out once its draft is written or setup finishes.
 
 **Check against the CV text.** `profile.sources` lists the text files the profile was built from (the CV text and what the user said). After every write `setup_apply.ts` lists each name, acronym and number in the written profile that those files do not contain, with the file and line. For each one: remove it, or ask the user once ("Your CV does not mention Flutter. Is it true?") and, if they say yes, add the word to `facts.confirmed`. It cannot catch a true word put in a false sentence, so also reread the prose you wrote against the CV. Never confirm a word for the user.
 
@@ -1074,7 +1081,7 @@ Leave out the files that were not written. Add a line only for what needs the us
 
 ## Design Principles
 
-- One answers file, one script: setup_apply.ts writes every file the app reads, so the agent never hand-edits JSON, a tracked file or a skill file.
+- One answers file, one script: setup_apply.ts writes every file the app reads, so the agent never hand-edits JSON, a tracked file or a skill file. An answer is applied once, so running setup again never undoes what the user changed since.
 - One topic per message, the recommended choice marked, and nothing asked twice: earlier answers become one-line confirmations.
 - Every company the user names is followed or named back with the reason; nothing they did not name or pick is followed.
 - Setup ends in a working app: the marker in `profile/setup.json` tells the app setup is done, and the Inbox opens.

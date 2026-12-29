@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { runSearch } from "../src/commands/search"
 import type { InPlaces, Posting } from "../src/posting"
+import { smartrecruiters } from "../src/readers/smartrecruiters"
 import { workday } from "../src/readers/workday"
 
 const blocked = globalThis.fetch
@@ -165,3 +166,16 @@ describe("search --place", () => {
     expect(results.map((r: { location: string }) => r.location)).toContain("Bavaria")
   })
 })
+
+describe("a job listed once per city under one id", () => {
+  test("keeps the row of each city when they fall on different pages, and drops a row repeated whole", async () => {
+    const row = (city: string) => ({ id: "7", name: "Data Analyst", location: { fullLocation: `${city}, Saudi Arabia` } });
+    const pages = [[row("Jeddah"), row("Jizan")], [row("Jizan"), row("Riyadh")]];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const offset = Number(new URL(String(input)).searchParams.get("offset"));
+      return Response.json({ totalFound: 4, content: pages[offset / 2] });
+    }) as typeof fetch;
+    const listed = (await smartrecruiters.list("Acme")) as Posting[];
+    expect(listed.map((p) => p.location?.split(",")[0])).toEqual(["Jeddah", "Jizan", "Riyadh"]);
+  });
+});

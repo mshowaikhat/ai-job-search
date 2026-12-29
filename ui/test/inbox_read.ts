@@ -9,5 +9,5 @@ export async function readGroups(get: (path: string) => Promise<unknown>): Promi
     if (page.jobs.length === 0) throw new Error(`Set aside counts ${view.setAside.count} jobs but pages only ${setAside.length}`);
     setAside.push(...page.jobs);
   }
-  return { main: view.main, lower: view.lower, setAside };
+  return { main: view.main, unscored: view.unscored, lower: view.lower, setAside };
 }

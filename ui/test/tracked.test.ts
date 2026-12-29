@@ -1,11 +1,15 @@
 // The Tracker's routes: what it lists (jobs saved from the Inbox and the rows of the tracker CSV, as one list), how a
 // job moves through its stages, what Remove does, and that Undo puts the file and the job back exactly.
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeDeps, fixtureWorkspace, type FixtureApplication, type FixtureJob } from "../scripts/fixture_workspace.ts";
 import { createApi, type ApiErrorBody, type TrackChange, type Tracked, type TrackedDetail } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
+import { getJob, getStatus, open, recordMerges, setStatus, upsertJob, type JobInput } from "../server/db/index.ts";
+import { trackedList, trackerActions, TrackRefused } from "../server/tracked.ts";
+import { MoveRefused, TRACKER_HEADER, writeDrafted } from "../scripts/tracker_write.ts";
 import { readGroups } from "./inbox_read.ts";
 
 const cleanups: (() => void)[] = [];
@@ -203,4 +207,192 @@ test("a change is refused when the item has changed or gone since the page read 
   t.writeCsv(edited);
   expect((await t.call("POST", "/tracker/undo", { undo: moved.body.undo })).body.code).toBe("changed");
   expect(t.csv()).toBe(edited);
+});
+
+// Two openings of one company and one title are two applications, told apart by their posting links.
+function openings() {
+  const repo = mkdtempSync(join(tmpdir(), "ksa-tracked-"));
+  const store = open(":memory:", repo);
+  cleanups.push(() => {
+    store.db.close();
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const track = trackerActions(() => store);
+  const csvPath = join(repo, "job_search_tracker.csv");
+  const ref = (item: Tracked) => ({ key: item.key, company: item.company, role: item.role, from: item.status, source: item.source });
+  const list = () => trackedList(store);
+  const itemOf = (id: string) => list().find((i) => i.job?.id === id && i.stage !== "ended")!;
+  return {
+    store, track, ref, list, itemOf,
+    csv: () => readFileSync(csvPath, "utf8"),
+    writeCsv: (...rows: string[]) => writeFileSync(csvPath, [TRACKER_HEADER.join(","), ...rows].join("\n") + "\n"),
+    add: (url: string, more: Partial<JobInput> = {}) => upsertJob(store, { source: "company:Acme", url, company: "Acme", title: "Internship", location: "Riyadh, Saudi Arabia", ...more }).id,
+    save(id: string) {
+      setStatus(store, id, "saved");
+      return id;
+    },
+    move: (id: string, to: "saved" | "drafted" | "applied" | "interview") => track.move(ref(itemOf(id)), to),
+    // Every open thing the Tracker shows, as [job, stage].
+    shown: () => list().filter((i) => i.stage !== "ended").map((i) => [i.job?.id ?? null, i.stage]).sort(),
+  };
+}
+const BOARD = "https://job-boards.greenhouse.io/acme/jobs/";
+const row = (status: string, source: string, role = "Internship") => `2026-12-01,Acme,,${role},,,${status},,,,,,${source},`;
+
+test("two openings with one company and title each get their own line, and every step acts on the right one", () => {
+  const t = openings();
+  const [hse, finance] = [t.save(t.add(`${BOARD}4000001`)), t.save(t.add(`${BOARD}4000002`))];
+  const first = t.move(hse, "applied");
+  const second = t.move(finance, "applied");
+  expect([first.item!.job!.id, second.item!.job!.id]).toEqual([hse, finance]);
+  expect(t.shown()).toEqual([[hse, "applied"], [finance, "applied"]]);
+  expect(t.list().map((i) => i.source).sort()).toEqual([`${BOARD}4000001`, `${BOARD}4000002`]);
+
+  t.track.note(t.ref(t.itemOf(finance)), { kind: "note", text: "Asked for a portfolio" });
+  t.move(finance, "interview");
+  expect(t.itemOf(finance)).toMatchObject({ stage: "interview", history: [{ kind: "moved" }, { kind: "note" }, { kind: "moved" }] });
+  expect(t.itemOf(hse)).toMatchObject({ stage: "applied", history: [{ kind: "moved" }] });
+});
+
+test.each([["first", "second"], ["second", "first"]])("each of two openings is undone on its own, the %s before the %s", (...order) => {
+  const t = openings();
+  const ids = { first: t.save(t.add(`${BOARD}4000001`)), second: t.save(t.add(`${BOARD}4000002`)) };
+  const undo = { first: t.move(ids.first, "applied").undo!, second: t.move(ids.second, "applied").undo! };
+  const [one, other] = order as ("first" | "second")[];
+
+  expect(t.track.undo(undo[one!])).toMatchObject({ key: `job:${ids[one!]}`, stage: "saved" });
+  expect(t.shown()).toEqual([[ids[one!]!, "saved"], [ids[other!]!, "applied"]].sort());
+  expect(t.track.undo(undo[other!])).toMatchObject({ key: `job:${ids[other!]}`, stage: "saved" });
+  expect(t.shown()).toEqual([[ids.first, "saved"], [ids.second, "saved"]]);
+  expect(t.csv().trim().split("\n")).toHaveLength(1);
+});
+
+test("removing or taking back one of two drafted openings leaves the other's line, and its Undo returns the same one", () => {
+  const t = openings();
+  const [hse, finance] = [t.save(t.add(`${BOARD}4000001`)), t.save(t.add(`${BOARD}4000002`))];
+  for (const id of [hse, finance]) t.move(id, "drafted");
+  const before = t.csv();
+
+  const removed = t.track.remove(t.ref(t.itemOf(hse)));
+  expect([getStatus(t.store, hse), t.shown()]).toEqual(["skipped", [[finance, "drafted"]]]);
+  expect(t.track.undo(removed.undo!)!.job!.id).toBe(hse);
+  expect(t.csv()).toBe(before);
+
+  // The other's line moves up when the first is removed, and back down when that is undone.
+  const again = t.track.remove(t.ref(t.itemOf(hse)));
+  const sent = t.move(finance, "applied");
+  t.track.undo(again.undo!);
+  expect(t.track.undo(sent.undo!)!.job!.id).toBe(finance);
+  expect(t.csv()).toBe(before);
+
+  const back = t.move(finance, "saved");
+  expect(back.item).toMatchObject({ key: `job:${finance}` });
+  expect(t.shown()).toEqual([[hse, "drafted"], [finance, "saved"]]);
+  expect(t.track.undo(back.undo!)!.job!.id).toBe(finance);
+  expect(t.csv()).toBe(before);
+});
+
+test("a row key that now names the other opening's line is refused", () => {
+  const t = openings();
+  const [hse, finance] = [t.save(t.add(`${BOARD}4000001`)), t.save(t.add(`${BOARD}4000002`))];
+  for (const id of [hse, finance]) t.move(id, "drafted");
+  const stale = t.ref(t.itemOf(hse));
+  t.track.remove(stale);
+  expect(() => t.track.remove(stale)).toThrow(TrackRefused);
+  expect(t.shown()).toEqual([[finance, "drafted"]]);
+});
+
+test("the link of a copy merged from another board is the same application, and a sibling still gets its own line", () => {
+  const t = openings();
+  const [hse, finance] = [t.add(`${BOARD}4000001`), t.add(`${BOARD}4000002`)];
+  const copy = t.add("https://www.linkedin.com/jobs/view/3000001", { source: "linkedin-search" });
+  recordMerges(t.store, [{ job: copy, into: hse, kind: "identical" }]);
+  t.writeCsv(row("applied", "https://sa.linkedin.com/jobs/view/internship-at-acme-3000001?trk=feed"));
+  t.save(hse);
+  t.save(finance);
+  expect(t.shown()).toEqual([[hse, "applied"], [finance, "saved"]]);
+
+  setStatus(t.store, hse, "drafted");
+  expect(t.csv().trim().split("\n")).toHaveLength(2);
+  t.move(finance, "applied");
+  expect(t.shown()).toEqual([[hse, "applied"], [finance, "applied"]]);
+});
+
+test("a line without a link is the same application for one opening only", () => {
+  const t = openings();
+  const [hse, finance] = [t.save(t.add(`${BOARD}4000001`)), t.save(t.add(`${BOARD}4000002`))];
+  t.writeCsv(row("applied", ""));
+  setStatus(t.store, hse, "drafted");
+  expect(t.csv().trim().split("\n")).toHaveLength(2);
+  expect(t.shown()).toEqual([[hse, "applied"], [finance, "saved"]]);
+
+  const moved = t.move(finance, "applied");
+  expect(moved.item).toMatchObject({ key: "row-2", job: { id: finance } });
+  expect(t.shown()).toEqual([[hse, "applied"], [finance, "applied"]]);
+  t.track.undo(moved.undo!);
+  expect(t.shown()).toEqual([[hse, "applied"], [finance, "saved"]]);
+});
+
+test("a line without a link stays with the saved job it is shown for when another opening is applied to", () => {
+  const t = openings();
+  const [hse, finance] = [t.save(t.add(`${BOARD}4000001`)), t.save(t.add(`${BOARD}4000002`))];
+  t.writeCsv(row("interview", ""));
+  expect(t.shown()).toEqual([[hse, "interview"], [finance, "saved"]]);
+  const moved = t.move(finance, "applied");
+  expect(t.shown()).toEqual([[hse, "interview"], [finance, "applied"]]);
+  expect(t.track.undo(moved.undo!)).toMatchObject({ key: `job:${finance}` });
+  expect(t.shown()).toEqual([[hse, "interview"], [finance, "saved"]]);
+});
+
+test("a closed line stays as it is beside a new opening", () => {
+  const t = openings();
+  t.writeCsv(row("rejected", `${BOARD}3999999`), row("no response", ""));
+  const id = t.save(t.add(`${BOARD}4000001`));
+  const closed = t.csv().trim().split("\n");
+  const moved = t.move(id, "applied");
+  expect(moved.item).toMatchObject({ key: "row-3", stage: "applied", job: { id } });
+  expect(t.csv().trim().split("\n").slice(0, 3)).toEqual(closed);
+  expect(t.list().find((i) => i.key === "row-1")!.job).toBeNull();
+  expect(t.track.undo(moved.undo!)).toMatchObject({ key: `job:${id}`, stage: "saved" });
+  expect(t.csv().trim().split("\n")).toEqual(closed);
+});
+
+test("an application whose line was given another link in the terminal keeps its job", () => {
+  const t = openings();
+  const id = t.save(t.add(`${BOARD}4000001`));
+  t.move(id, "applied");
+  t.writeCsv(row("applied", "https://careers.example.com/internship"));
+  expect(t.shown()).toEqual([[id, "applied"]]);
+});
+
+test("two jobs read from one page share its link and still get a line each", () => {
+  const t = openings();
+  const page = "https://careers.example.com/open?team=a,b";
+  const ids = [t.save(t.add(page, { vendorKey: "acme:1" })), t.save(t.add(page, { vendorKey: "acme:2" }))];
+  for (const id of ids) t.move(id, "applied");
+  expect(t.shown()).toEqual(ids.map((id) => [id, "applied"]));
+});
+
+test("a line of another job read from the same page is not taken for this one", () => {
+  const t = openings();
+  const page = "https://careers.example.com/open";
+  const nurse = t.add(page, { vendorKey: "acme:1", title: "Nurse" });
+  const clerk = t.save(t.add(page, { vendorKey: "acme:2", title: "Clerk" }));
+  t.writeCsv(row("applied", page, "Nurse"));
+  t.move(clerk, "applied");
+  expect(t.shown()).toEqual([[nurse, "applied"], [clerk, "applied"]]);
+});
+
+test("a link the tracker cannot read counts as no link", () => {
+  const t = openings();
+  const id = t.save(t.add(`${BOARD}4000001`));
+  t.writeCsv(row("applied", "https://"));
+  expect(t.shown()).toEqual([[id, "applied"]]);
+});
+
+test("a job that would have no line of its own is refused before anything is written", () => {
+  const t = openings();
+  const job = getJob(t.store, t.save(t.add(`${BOARD}4000001`)))!;
+  expect(() => writeDrafted({ repo: t.store.repo, job, listed: () => false })).toThrow(MoveRefused);
+  expect(existsSync(join(t.store.repo, "job_search_tracker.csv")) || existsSync(join(t.store.repo, "job_scraper"))).toBe(false);
 });

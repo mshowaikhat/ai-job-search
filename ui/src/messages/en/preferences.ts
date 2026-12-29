@@ -3,6 +3,7 @@
 export const preferences = {
   "prefs.counts.label": "The jobs found so far, by your preferences",
   "prefs.counts.main": "In your list",
+  "prefs.counts.unscored": "Not read by the AI yet",
   "prefs.counts.lower": "Lower matches",
   "prefs.counts.aside": "Set aside",
 
@@ -36,6 +37,9 @@ export const preferences = {
   "prefs.pay.none": "No minimum",
   "prefs.years.label": "Years of experience",
   "prefs.years.hint": "Scored jobs asking for more are set aside. Jobs that do not say are kept.",
+  "prefs.years.fromLevels": "This limit comes from your levels. Jobs asking for more score lower. Clear the box for no limit.",
+  "prefs.years.off": "No job scores lower for the years it asks.",
+  "prefs.years.useLevels": "Use the limit of your levels ({n})",
   "prefs.years.unit": "years at most",
   "prefs.years.none": "No limit",
   "prefs.keepOne": "One has to stay on.",

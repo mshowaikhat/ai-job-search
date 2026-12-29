@@ -50,8 +50,10 @@ test("the answers become preferences and follows the app accepts, and a second r
     locations: { allowed: ["Riyadh", "Eastern Province"] }, salaryMin: { amount: 8000, currency: "SAR", period: "month" },
     excludeTitleTerms: ["sales", "marketing"], linkedin: { enabled: true, followedCompanies: true }, browser: { maxRung: "headless", browseExtension: false },
     schedule: { enabled: true, cadence: "weekdays", time: "18:00", notify: true },
-    scoring: { runtime: "claude", model: "sonnet", effort: "medium", auto: true, perCheck: 24 },
+    scoring: { runtime: "claude", model: "sonnet", effort: "medium", auto: true },
   });
+  // The limit of 24 that setup answers saved before now hold is one nobody named: it is not stored.
+  expect(JSON.parse(readFileSync(ws.prefs, "utf8")).scoring).not.toHaveProperty("perCheck");
   const companies = loadCompanies(ws.companies, "followed");
   expect(companies.ok && companies.companies.map((c) => c.name)).toEqual(["stc", "Tabby", "Example Startup"]);
   expect(companies.ok && companies.companies.map((c) => c.careersUrl)).toEqual(["https://careers.stc.com.sa/?company=stc", "https://tabby.pinpointhq.com/", null]);
@@ -316,7 +318,7 @@ test("Claude Code chosen before it is signed in waits, and the first run that fi
   const signedIn = await apply(repo, { browser: "headless" }, { system: false, signIn: () => ({ ok: true, message: "" }) });
   expect(signedIn.problems).toEqual([]);
   expect(signedIn.done).toContain("Claude Code is signed in now, so scoring with it is on.");
-  expect(JSON.parse(readFileSync(prefsPath, "utf8")).scoring).toEqual({ runtime: "claude", model: "sonnet", effort: null, auto: true, perCheck: 10 });
+  expect(JSON.parse(readFileSync(prefsPath, "utf8")).scoring).toEqual({ runtime: "claude", model: "sonnet", effort: null, auto: true, perCheck: 10, perCheckSet: true });
   expect(marker().pending).toBeUndefined();
 
   // A new answer replaces a waiting one.

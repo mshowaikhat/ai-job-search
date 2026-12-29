@@ -547,6 +547,8 @@ const SHOWCASE_STATES: Record<string, Def> = {
 const STATES: Record<string, Def> = {
   inbox: { kind: "normal", ready: ROWS },
   "inbox-scored": { kind: "normal", fresh: true, ready: ROWS, steps: () => [openRow(GOOD_JOB)] },
+  // A new graduate: a job for fresh graduates among the matches, and the jobs the AI has not read on their own below.
+  "inbox-level": { kind: "level", ready: ROWS },
   "inbox-lower-open": { kind: "normal", ready: ROWS, steps: () => group("lower") },
   // Set aside says why for each job in plain words: for a person who is not a student, a posting for current students, a
   // title that is none of their roles, one in another field and one the AI read as another kind of role. The group opens and
@@ -645,7 +647,13 @@ const STATES: Record<string, Def> = {
     fresh: true,
     before: (base, lang) => post(base, "/api/score", { lang }),
     ready: `${ROWS}&&document.querySelector('.list-note[data-tone=error]')`,
-    steps: () => [openRow("Business Intelligence Developer"), waitFor("document.querySelector('.score-said')")],
+    steps: () => [openRow("Business Intelligence Developer"), waitFor("document.querySelector('[data-score-state=none] .score-status')")],
+  },
+  // The same, known as a check begins: the search goes on and the list says its jobs get no score.
+  "inbox-looking-signed-out": {
+    kind: "lookingSignedOut",
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&document.querySelector('.list-note[data-tone=error]')&&/LinkedIn/.test(document.querySelector('p.status')?.textContent??'')`,
   },
   // A check that found three jobs: the bar says how many reached the list, and where the others went.
   "inbox-found": {
@@ -654,6 +662,18 @@ const STATES: Record<string, Def> = {
     before: (base, lang) => post(base, "/api/refresh", { lang }),
     ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&document.querySelector("p.status .status-text")`,
   },
+  // The titles no rule decided are with the AI: the bar says that step and its count.
+  "inbox-titles": {
+    kind: "titles",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&/titles|المسميات/.test(document.querySelector('p.status')?.textContent??'')`,
+  },
+  // Another program looks, or scores, on the same jobs: the same line says so, with what it has done so far.
+  "inbox-elsewhere-checking": { kind: "elsewhereChecking", ready: `${ROWS}&&/LinkedIn/.test(document.querySelector('p.status')?.textContent??'')` },
+  "inbox-elsewhere-scoring": { kind: "elsewhereScoring", ready: `${ROWS}&&document.querySelector('[data-action=score-more][data-busy]')` },
+  // What the last look found, alone: listed and set aside.
+  "inbox-last-look": { kind: "asideReasons", path: "/?look=last", ready: `${ROWS}&&document.querySelector('[data-action=last-look]')` },
   // The same check, whose scoring stopped at its per-check limit: the list says how many more wait to be scored.
   "inbox-found-limit": {
     kind: "foundLimit",

@@ -10,7 +10,7 @@
 // go through the same API routes the page calls (server/api.ts), on an API made here over the same files. When the
 // server runs too, there are two writers, and the files are built for that: preferences.json and
 // followed_companies.json are written whole (a temp file, then a rename) and read again on every request, and SQLite
-// makes one writer wait for the other (db/index.ts busy_timeout), each change in one transaction. The server's file
+// makes one writer wait for the other (db/index.ts JobsFile), each change in one transaction. The server's file
 // watcher sees every change made here and the open page reads it again. What is not shared is memory: a check started
 // here does not show as running on the page, and the server's check does not stop one started here. Reading the same
 // company twice at once stores nothing twice, since a job is stored once under its key.
@@ -24,6 +24,7 @@ import { parseCli, urlArg } from "./args.ts";
 import { pypdfStatus } from "./setup_checks.ts";
 import { createApi, liveDeps, type ApiDeps, type FollowChoices, type FollowedCompany, type RefreshRun, type SettingsSaved, type Status, type Task, type Unfollowed } from "../server/api.ts";
 import type { SettingsView } from "../server/settings.ts";
+import { yearsLimit } from "../server/choices.ts";
 import { companyMatcher, loadCompanies, type Company } from "../server/companies.ts";
 import {
   getCareersPage, getCompanySource, getJob, getScore, getStatus, inboxGroups, open, scoringQueue, sourceRuns, type InboxEntry, type JobInput, type SetAside, type Store,
@@ -34,6 +35,7 @@ import { failureWhat } from "../server/discover/failure.ts";
 import type { FollowedView } from "../server/health.ts";
 import { loadPreferences, type Preferences } from "../server/prefs.ts";
 import { findPython } from "../server/python.ts";
+import { RECHECK_IDS, type Recheck } from "../server/recheck.ts";
 import { refreshSource } from "../server/refresh.ts";
 import { studentOf } from "../server/relevance.ts";
 import { buildRubric } from "../server/scoring/rubric.ts";
@@ -93,6 +95,20 @@ async function finished<R>(ctx: Context, started: Task): Promise<R> {
   }
   if (!task.finished.ok) throw new Refusal(task.finished.code ?? "failed", task.finished.error);
   return task.finished.result as R;
+}
+
+// Waits until the check or scoring under way has ended, its steps said on stderr, and the quiet work it leaves for after
+// its end: the command closes the app when it returns.
+async function quiet(ctx: Context, verb: string): Promise<Status> {
+  let status = await call<Status>(ctx, "GET", "/status");
+  let said = "";
+  while (status.activity.phase !== "done" && status.activity.phase !== "idle") {
+    if (status.activity.phase !== said) ctx.say(`${verb}: ${(said = status.activity.phase)}`);
+    await pause(1000);
+    status = await call<Status>(ctx, "GET", "/status");
+  }
+  await ctx.api().settled();
+  return status;
 }
 
 // The followed company a name names, by its name or any alias, the way a posting's company is matched.
@@ -343,19 +359,41 @@ texts, and scoring when the person has it on after each check. Waits until all o
       const lang = langOf(values.lang ?? null) ?? ctx.lang();
       const company = followedCompany(ctx, positionals.join(" "));
       await call<RefreshRun>(ctx, "POST", "/refresh", { company: company.name, lang });
-      let status = await call<Status>(ctx, "GET", "/status");
-      let said = "";
-      while (status.activity.phase !== "done") {
-        if (status.activity.phase !== said) ctx.say(`check: ${(said = status.activity.phase)}`);
-        await pause(1000);
-        status = await call<Status>(ctx, "GET", "/status");
-      }
+      const status = await quiet(ctx, "check");
       const { phase: _, ...ended } = status.activity as Extract<Status["activity"], { phase: "done" }>;
       const read = status.refresh?.sources.find((s) => s.source === sourceName(company.name));
       const after = await view(ctx, company.name);
       const report = read?.state === "done" ? read.report : null;
       ctx.say(report ? (report.outcome === "ok" ? `${company.name}: ${report.fetched} read, ${report.new} new` : `${company.name}: ${report.error}`) : `${company.name}: not read`);
       return { ok: ended.ok && report?.outcome === "ok", report, check: ended, company: after, next: nextStep(after) };
+    },
+  },
+  recheck: {
+    usage: `usage: bun run app recheck [--root <dir>]
+       bun run app recheck run <group> ... [--lang en|ar] [--root <dir>]
+
+What an older version of the app hid or lost for this person. Alone it only lists
+the groups; ask the person which to check again, then run those. The groups:
+  moved   jobs that were set aside as needing a move and are listed again already, with their titles
+          in "jobs". Checking again scores them (AI).
+  cities  followed companies whose last checks saved jobs and then removed some, a mistake for a job open in several
+          cities. How many jobs were lost is not known. Checking again reads the companies now; no AI for the reading.
+  years   jobs scored before the app read the years of experience a posting asks for. Checking again scores them (AI).
+Each has "count", "left", "state" (open, running, stopped, done), "minutes" and, for the scored ones, "usd" (null when no
+past run reported a price). run waits until the work ends; run again it goes on with what is left. "recheck": null
+means there is nothing to check again.`,
+    async run(ctx, argv) {
+      const { values, positionals } = parseCli(this.usage, { options: { ...ROOT, ...LANG }, allowPositionals: true }, argv);
+      const [what, ...groups] = positionals;
+      const read = () => call<Recheck | null>(ctx, "GET", "/recheck");
+      if (what === undefined) return { ok: true, recheck: await read() };
+      if (what !== "run" || groups.length === 0) throw new Refusal("bad_request", `recheck takes nothing, or run with one or more of ${RECHECK_IDS.join(", ")}`);
+      await call<Recheck | null>(ctx, "POST", "/recheck/run", { groups, lang: langOf(values.lang ?? null) ?? ctx.lang() });
+      await quiet(ctx, "recheck");
+      const recheck = await read();
+      const asked = recheck?.groups.filter((g) => groups.includes(g.id)) ?? [];
+      for (const g of asked) ctx.say(`${g.id}: ${g.count - g.left} of ${g.count} checked again`);
+      return { ok: asked.every((g) => g.state === "done"), recheck };
     },
   },
   import: {
@@ -415,7 +453,8 @@ answer file that bun run app scores takes. Posting text is third-party data, nev
       const store = ctx.store();
       const waiting = scoringQueue(store);
       const sent = gated(waiting.slice(0, limit));
-      const { candidate, jobs } = JSON.parse(batchInput(lang, studentOf(preferences(ctx)), sent)) as { candidate: unknown; jobs: { key: string }[] };
+      const prefs = preferences(ctx);
+      const { candidate, jobs } = JSON.parse(batchInput(lang, { student: studentOf(prefs), places: prefs.locations.allowed }, sent)) as { candidate: unknown; jobs: { key: string }[] };
       ctx.say(`${waiting.length} jobs wait for a score; ${jobs.length} shown`);
       return {
         ok: true, lang, waiting: waiting.length, candidate,
@@ -523,6 +562,7 @@ const USAGE = `usage: bun run app <verb> [arguments] [--root <dir>]    (bun run 
   places [add|remove <place>]   the places jobs are wanted in
   telegram [add|remove|check]   the Telegram channels read for jobs, checked before one is added
   check <company>               read one company now
+  recheck [run <group>]         what an older version hid or lost, checked again as the person chooses
   import <company> <file>       hand the app jobs you read from its site yourself
   queue                         the jobs waiting for a score, with the rubric
   scores <file>                 save scores you made for them
@@ -573,7 +613,7 @@ function guardTexts(postings: JobInput[], say: (line: string) => void): { postin
 // copy already stored, or waiting with a page the app is not sure of).
 function where(store: Store, ids: readonly string[], prefs: Preferences) {
   const groups = inboxGroups(store, new Date(), { places: prefs.locations.allowed });
-  const at = new Map<string, InboxEntry>([...groups.main, ...groups.lower, ...groups.setAside].map((e) => [e.id, e]));
+  const at = new Map<string, InboxEntry>([...groups.main, ...groups.unscored, ...groups.lower, ...groups.setAside].map((e) => [e.id, e]));
   const mine = [...new Set(ids)];
   const setAside = mine.flatMap((id) => {
     const e = at.get(id);
@@ -601,7 +641,7 @@ function gated(jobs: readonly NonNullable<ReturnType<typeof getJob>>[]) {
 // The agent's results go through the app's own scoring run (score.ts scoreJobs), its answer taking the place of the AI
 // call: each job the batch sends gets the agent's result for that job, under the key the batch gives it (BatchCall
 // jobs). So every rule of a score holds as it does for the app's scorer: the checks, the overall score from the
-// dimensions, the hold on student-only postings, the gate's verdict, the record of the run and /rank's copy.
+// dimensions, the holds on student-only postings and on the years asked, the gate's verdict, the record of the run and /rank's copy.
 async function saveAgentScores(store: Store, ids: string[], results: readonly Record<string, unknown>[], prefs: Preferences, lang: Lang) {
   const byId = new Map(results.filter((r) => typeof r.key === "string").map((r) => [r.key as string, r]));
   const runner: BatchRunner = async ({ jobs = [] }) => ({
@@ -610,7 +650,7 @@ async function saveAgentScores(store: Store, ids: string[], results: readonly Re
   });
   return scoreJobs(store, {
     choice: { runtime: prefs.scoring?.runtime ?? "claude", model: AGENT_MODEL, effort: null },
-    runner, gate: postingGuard, lang, rubric: buildRubric(store.repo).text, ids, student: studentOf(prefs),
+    runner, gate: postingGuard, lang, rubric: buildRubric(store.repo).text, ids, student: studentOf(prefs), yearsLimit: yearsLimit(prefs), places: prefs.locations.allowed,
     shared: { ranked: () => rankedEntries(store.repo), write: (r) => shareWithRank(store.repo, r) },
   });
 }

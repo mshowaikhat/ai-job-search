@@ -8,6 +8,7 @@ import { placeName } from "../lib/places.ts";
 import type { MessageKey } from "../messages/index.ts";
 import { Choices, Words } from "../ui/Choices.tsx";
 import { Segmented } from "../ui/Controls.tsx";
+import { levelYears } from "../../server/choices.ts";
 import type { ProgramKind } from "../../server/relevance.ts";
 import { Row, useSave } from "../ui/Sheet.tsx";
 import { toast } from "../ui/Toast.tsx";
@@ -172,25 +173,30 @@ export function PayRow({ changes }: { changes: Changes }) {
   );
 }
 
-// The most years of experience a job may ask for. Empty is no limit; 0 keeps only jobs that ask for none. Only scored
-// jobs say how many years they ask, so the limit sets aside nothing else.
+// The most years of experience a job may ask for: the person's own limit, else the one of their levels, which the box
+// shows too. An emptied box is no limit, whatever the levels say; 0 keeps only jobs that ask for none. Only scored jobs
+// say how many years they ask, so the limit moves nothing else.
 export function YearsRow({ changes }: { changes: Changes }) {
   const { t, lang } = useLang();
   const id = useId();
   const [state, run] = useSave();
   const saved = useSaved(changes);
   const stored = changes.filters.maxYearsAsked;
-  const text = (n: number | null) => (n === null ? "" : formatNumber(n, lang));
-  const [draft, setDraft] = useState(text(stored));
-  useEffect(() => setDraft(stored === null ? "" : formatNumber(stored, lang)), [stored, lang]);
+  const fromLevels = levelYears(changes.filters.experience);
+  const limit = stored === "none" ? null : (stored ?? fromLevels);
+  const text = limit === null ? "" : formatNumber(limit, lang);
+  const [draft, setDraft] = useState(text);
+  useEffect(() => setDraft(text), [text]);
+  const send = async (next: Filters["maxYearsAsked"]) => saved(await run(changes.save({ maxYearsAsked: next })), { maxYearsAsked: stored });
   const commit = async () => {
     const digits = draft.replace(/\D/g, "");
     const next = digits === "" ? null : Number(digits);
-    setDraft(text(next));
-    if (next !== stored) saved(await run(changes.save({ maxYearsAsked: next })), { maxYearsAsked: stored });
+    setDraft(next === null ? "" : formatNumber(next, lang));
+    if (next !== limit) await send(next ?? "none");
   };
+  const hint = stored === null && fromLevels !== null ? "prefs.years.fromLevels" : limit === null ? "prefs.years.off" : "prefs.years.hint";
   return (
-    <Row label={t("prefs.years.label")} labelFor={id} hint={t("prefs.years.hint")} save={state} data-row="maxYearsAsked">
+    <Row label={t("prefs.years.label")} labelFor={id} hint={t(hint)} save={state} data-row="maxYearsAsked">
       <div className="sheet-line">
         <input
           id={id}
@@ -203,6 +209,11 @@ export function YearsRow({ changes }: { changes: Changes }) {
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         />
         <span>{t("prefs.years.unit")}</span>
+        {stored !== null && fromLevels !== null && stored !== fromLevels && (
+          <button type="button" className="text-btn" onClick={() => void send(null)}>
+            {t("prefs.years.useLevels", { n: formatNumber(fromLevels, lang) })}
+          </button>
+        )}
       </div>
     </Row>
   );

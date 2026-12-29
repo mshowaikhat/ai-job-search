@@ -14,6 +14,7 @@ import {
 } from "../server/whats_new.ts";
 import { workspace } from "../server/workspace.ts";
 import { apply } from "../scripts/setup_apply.ts";
+import { fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { cli } from "../scripts/whats_new.ts";
 
 const text = (en: string) => ({ en, ar: `${en} (ar)` });
@@ -33,7 +34,7 @@ const prefs = (raw: object = {}): Preferences => {
 };
 // Facts for a user who finished setup with no preference set beyond `raw`.
 const facts = (raw: Record<string, unknown> = {}, more: Partial<Facts> = {}): Facts => ({
-  prefs: prefs(raw), raw, followed: ["stc"], notFollowed: [], readErrors: () => [], needsWindow: () => [], interestWaiting: () => [], ...more,
+  prefs: prefs(raw), raw, followed: ["stc"], notFollowed: [], readErrors: () => [], needsWindow: () => [], interestWaiting: () => [], recheckWaiting: () => false, ...more,
 });
 const state = (over: Partial<State> = {}): State => ({ seen: null, later: [], never: [], yes: [], ...over });
 const ids = (found: ReturnType<typeof whatsNew>) => found.questions.map((q) => q.id);
@@ -190,7 +191,7 @@ test("the shipped list parses, has no draft, and every entry names a release it 
   for (const r of releases) expect(`${r.summary.en} ${r.summary.ar}`).not.toMatch(/DRAFT|مسودة/);
   // The release line is one plain line in each language.
   expect(releases.find((r) => r.version === current)!.summary.en).not.toContain("\n");
-  expect(entries.map((e) => e.id)).toEqual(["linkedin-for-followed", "linkedin-for-skipped-companies", "browser-window-for-hidden-pages", "register-interest-tasks"]);
+  expect(entries.map((e) => e.id)).toEqual(["linkedin-for-followed", "linkedin-for-skipped-companies", "browser-window-for-hidden-pages", "register-interest-tasks", "check-again-after-fixes"]);
   expect(releases.some((r) => r.version === current)).toBe(true);
   const example = entries.find((e) => e.id === "linkedin-for-followed");
   expect(example).toMatchObject({ when: { is: "linkedin_on_followed_off" }, draft: false });
@@ -381,4 +382,18 @@ test("setup stores notFollowed even when the list is empty, so a later setup run
   expect(report.problems).toEqual([]);
   expect(readMarker(markerPath(ws))?.notFollowed).toEqual([]);
   expect(loadFacts(ws).notFollowed).toEqual([]);
+});
+
+test("the check-again entry is asked while an older version's mistakes wait, and not once they were checked again", () => {
+  const { ws, cleanup } = fixtureWorkspace({ updated: true, followed: [{ name: "Several Cities Co", careers_url: "https://jobs.example.com/several" }], history: { "Several Cities Co": [{ fetched: 9, removed: 2 }, { fetched: 9, removed: 2 }] } });
+  try {
+    const when = { is: "recheck_waiting" } as const;
+    expect(holds(when, loadFacts(ws))).toBe(true);
+    const store = open(ws.db, ws.repo);
+    finishRun(store, startRun(store, "company:Several Cities Co"), { outcome: "ok", fetched: 9, new: 0, merged: 9, hidden: 0 });
+    store.db.close();
+    expect(holds(when, loadFacts(ws))).toBe(false);
+  } finally {
+    cleanup();
+  }
 });

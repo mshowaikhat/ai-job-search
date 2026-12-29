@@ -331,7 +331,7 @@ python ui/scripts/privacy.py update --remote origin --branch master
 
 - Your real profile lives under `profile/` and in the profile files that `ui/scripts/profile_paths.json` lists. Git skips them, and a pre-commit check refuses any commit that holds them, `profile/`, the job tracker, `seen_jobs.json`, database files, generated CVs and cover letters, or a line with your name from `CLAUDE.md`. `python ui/scripts/privacy.py check` reports a problem and `python ui/scripts/privacy.py protect` fixes it.
 - Tracked files are public. This repository is public, and a fork of it is always public. Commit only your own changes to the code. Never commit anything from your profile.
-- You need no remote copy of your profile. If you want a backup, keep it somewhere private, such as a private repository that is not the one the app updates from. The app's update follows the remote that the checked-out branch tracks, so leave `origin` pointing at this repository.
+- You need no remote copy of your profile. If you want a backup, keep it somewhere private, such as a private repository that is not the one the app updates from. Close the app before you copy, and copy the whole `profile/` folder: while the app runs, its newest changes are in `profile/jobs.db-wal`, not yet in `jobs.db`. The app's update follows the remote that the checked-out branch tracks, so leave `origin` pointing at this repository.
 
 **Compare with the original project (optional).** This edition began as a copy of [AI Job Search](https://github.com/ai-job-search-dev/ai-job-search) at 1.7.4 and does not merge from it automatically. To see what the original has changed, add it as a remote and run the two report-only tools. They never merge or push.
 

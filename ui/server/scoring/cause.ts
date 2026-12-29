@@ -6,7 +6,7 @@ export const CAUSES = ["signed_out", "no_model", "offline", "busy", "refused", "
 export type Cause = (typeof CAUSES)[number];
 
 const RULES: [Cause, RegExp][] = [
-  ["signed_out", /not logged in|log ?in again|\/login\b|invalid (?:api|x-api) key|authenticat|unauthori[sz]ed|\b401\b|\b403\b|oauth token|expired token|credentials/i],
+  ["signed_out", /not logged in|log ?in again|\/login\b|invalid (?:api|x-api) key|authenticat|unauthori[sz]ed|\b401\b|\b403\b|oauth token|expired token|invalid_grant|refresh token|oauth refresh|credentials/i],
   ["no_model", /\bmodel\b.*\b(?:not found|does not exist|doesn't exist|unknown|invalid|not available|not supported)|no such model|model_not_found|ProviderModelNotFound|\b404\b/i],
   ["offline", /ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|getaddrinfo|fetch failed|network|unable to connect|socket hang up/i],
   ["busy", /overloaded|\b529\b|\b50[0234]\b|internal server error|service unavailable|bad gateway|server error/i],

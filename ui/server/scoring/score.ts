@@ -11,7 +11,8 @@ import {
   startScoreRun, unscoredJobs, waitingForText, type Job, type Store,
 } from "../db/index.ts";
 
-import { MAX_YEARS, PER_CHECK } from "../choices.ts";
+import { MAX_YEARS } from "../choices.ts";
+import { locationVerdict } from "../filters.ts";
 import { requiresEnrolment } from "../relevance.ts";
 import { neutral } from "./neutral.ts";
 import type { ScoringChoice } from "./runtimes.ts";
@@ -30,11 +31,11 @@ export const FITS = ["strong", "good", "moderate", "weak", "poor"] as const;
 export type Fit = (typeof FITS)[number];
 export const fitOf = (score: number): Fit => (score >= 75 ? "strong" : score >= 60 ? "good" : score >= 45 ? "moderate" : score >= 30 ? "weak" : "poor");
 
-// After each check, scoring starts on its own unless the user turned `scoring.auto` off, and scores at most
-// `scoring.perCheck` jobs from the head of the queue; the rest stay queued for "Score N more".
-export { PER_CHECK };
-export const autoScoring = (choice: ScoringChoice | null): { on: boolean; perCheck: number } => ({
-  on: choice !== null && choice.auto !== false, perCheck: choice?.perCheck ?? PER_CHECK,
+// After each check, scoring starts on its own unless the user turned `scoring.auto` off, and scores the whole
+// queue. A user who set `scoring.perCheck` has at most that many scored, from the head of the queue; the rest stay
+// queued for "Score N more".
+export const autoScoring = (choice: ScoringChoice | null): { on: boolean; perCheck: number | null } => ({
+  on: choice !== null && choice.auto !== false, perCheck: choice?.perCheck ?? null,
 });
 
 // 04-job-evaluation.md's weights, in percent, as tools/rank_state.py holds them.
@@ -46,14 +47,21 @@ export const overall = (s: Dimensions): number =>
 
 // The highest overall score a job may have while the band Good (60 and up, fitOf) is out of reach.
 export const BELOW_GOOD = 59;
-// The dimensions scaled down together, no more than needed, until their overall score is at most `ceiling`. Scores
-// already there are returned as they are.
+// The highest overall score a Poor job may have (under 30, fitOf).
+export const POOR = 29;
+// The dimensions scaled down together until their overall score is `ceiling`. Scores already at or under it are returned
+// as they are.
 export function capped(scores: Dimensions, ceiling: number): Dimensions {
   const top = overall(scores);
   if (top <= ceiling) return scores;
   for (let f = ceiling / top; f > 0; f -= 0.01) {
     const next = Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, Math.floor(v * f)])) as Dimensions;
-    if (overall(next) <= ceiling) return next;
+    if (overall(next) > ceiling) continue;
+    // Rounding down can land a point or two under the ceiling: the dimensions get those points back.
+    for (const k of Object.keys(next) as (keyof Dimensions)[]) {
+      while (next[k] < scores[k] && overall({ ...next, [k]: next[k] + 1 }) <= ceiling) next[k]++;
+    }
+    return next;
   }
   return Object.fromEntries(Object.keys(scores).map((k) => [k, 0])) as Dimensions;
 }
@@ -64,17 +72,49 @@ export const ENROLMENT_GAP = {
   no: { en: "Asks for a current student; you are not one", ar: "يشترط الدراسة الحالية، وهذا لا ينطبق عليك" },
 } as const;
 
+type Gapped = { gaps: string[]; ar: { gaps: string[] } | null };
+type Said = { en: string; ar: string };
+// `it` with `gap` leading its gaps in both languages (3 at most, so the last gap makes room), less the ones `same` says
+// repeat it. `gaps` and `ar.gaps` are the same phrases in the same order.
+function leadGap<T extends Gapped>(it: T, gap: Said, same: (en: string) => boolean = (en) => en === gap.en): T {
+  const kept = it.gaps.map((g) => !same(g));
+  const lead = (first: string, gaps: string[]) => [first, ...gaps.filter((_, i) => kept[i])].slice(0, 3);
+  return { ...it, gaps: lead(gap.en, it.gaps), ar: it.ar && { ...it.ar, gaps: lead(gap.ar, it.ar.gaps) } };
+}
+
 type Scored = Extract<Item, { status: "scored" }>;
 // A scored posting that asks for a current student, for a user who is not one or has not said: its overall score is held
-// below Good and the requirement leads its gaps (3 at most, so the last gap makes room).
+// below Good and the requirement leads its gaps.
 export function studentHold(it: Scored, student: boolean | null): Scored {
-  const gap = ENROLMENT_GAP[student === false ? "no" : "unknown"];
-  return {
-    ...it,
-    scores: capped(it.scores, BELOW_GOOD),
-    gaps: [gap.en, ...it.gaps.filter((g) => g !== gap.en)].slice(0, 3),
-    ar: it.ar && { ...it.ar, gaps: [gap.ar, ...it.ar.gaps.filter((g) => g !== gap.ar)].slice(0, 3) },
-  };
+  return leadGap({ ...it, scores: capped(it.scores, BELOW_GOOD) }, ENROLMENT_GAP[student === false ? "no" : "unknown"]);
+}
+
+// The highest overall score a posting asking for `asked` years may have for a person whose limit is `limit`
+// (choices.ts yearsLimit): under Good at one year over, Poor from two. Null when the years hold nothing down.
+export function yearsCeiling(asked: YearsAsked | null | undefined, limit: number | null): number | null {
+  if (typeof asked !== "number" || limit === null || asked <= limit) return null;
+  return asked - limit === 1 ? BELOW_GOOD : POOR;
+}
+
+const YEARS_AR: Partial<Record<Intl.LDMLPluralRule, (n: number) => string>> = {
+  one: () => "سنة واحدة", two: () => "سنتين", few: (n) => `${n} سنوات`,
+};
+// What "What is missing" says of a posting that asks for more years than the person's limit.
+export const yearsGap = (asked: number): Said => ({
+  en: `Asks for at least ${asked} ${asked === 1 ? "year" : "years"} of experience`,
+  ar: `يشترط خبرة لا تقل عن ${YEARS_AR[new Intl.PluralRules("ar").select(asked)]?.(asked) ?? `${asked} سنة`}`,
+});
+
+// A scored posting's gaps with the years it asks for first. The scorer's own line goes when it says no more than ours: the
+// same number of years, of experience in general. One that names a skill or a field ("5 years of experience in SAP") stays.
+export function leadYears<T extends Gapped>(it: T, asked: number): T {
+  const general = new RegExp(`\\b${asked}(\\+| or more)? years?( of)?( work| professional| relevant)? experience(?! (in|with|as|on|of|using)\\b)`, "i");
+  return leadGap(it, yearsGap(asked), (en) => general.test(en));
+}
+
+function yearsHold(it: Scored, limit: number | null): Scored {
+  const ceiling = yearsCeiling(it.years, limit);
+  return ceiling === null ? it : leadYears({ ...it, scores: capped(it.scores, ceiling) }, it.years as number);
 }
 
 // /rank's gate verdicts. A FAIL sets a job aside whatever its score; a FLAG is for the user to judge.
@@ -313,6 +353,13 @@ export interface ScoreOptions {
   stopped?: () => boolean;
   // Whether the user is a current student (the preference `student`): absent or null is not known.
   student?: boolean | null;
+  // The most years of experience a posting may ask for before its score is held down (choices.ts yearsLimit): absent or
+  // null is no limit. Only /rank's record takes it from here: the store keeps the score as it was given, and holds it as
+  // it is read (db/index.ts).
+  yearsLimit?: number | null;
+  // The places the user chose to work in; empty is anywhere, absent is not known. The scorer is told them, and /rank's
+  // record gets the location verdict as they read it; the store keeps the AI's own (db/index.ts readPlace).
+  places?: readonly string[];
   // upstream /rank's record (shared.ts): its ranked jobs are taken as scored first, and each batch's scores are
   // written back to it.
   shared?: { ranked: () => Map<string, Ranked>; write: (results: RankResult[]) => string | null };
@@ -333,11 +380,12 @@ export type ScoreReport =
 // A gated posting's text as it is sent: one kind of line end, at most MAX_TEXT characters.
 export const sentText = (gated: string) => gated.replace(/\r\n/g, "\n").slice(0, MAX_TEXT);
 
-// The message of one scoring call: the summaries' language, whether the candidate is a current student, and the jobs.
-export function batchInput(lang: Lang, student: boolean | null, jobs: readonly { key: string; job: Pick<Job, "title" | "company" | "location">; text: string }[]): string {
+// The message of one scoring call: the summaries' language, whether the candidate is a current student, the places they
+// chose, and the jobs.
+export function batchInput(lang: Lang, { student = null, places }: Pick<ScoreOptions, "student" | "places">, jobs: readonly { key: string; job: Pick<Job, "title" | "company" | "location">; text: string }[]): string {
   return JSON.stringify({
     lang,
-    candidate: { student: student === true ? "yes" : student === false ? "no" : "unknown" },
+    candidate: { student: student === true ? "yes" : student === false ? "no" : "unknown", ...(places && { places }) },
     jobs: jobs.map(({ job, key, text }) => ({ key, title: job.title, company: job.company, location: job.location, text })),
   });
 }
@@ -346,15 +394,21 @@ const hasText = (job: Job) => (job.description?.trim().length ?? 0) >= MIN_POSTI
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 // Whether /rank's entry says something other than the job's stored score, on the day of that score or later: /rank in
-// the terminal scored it again. The app writes its own scores to the same entry, so an entry that only repeats them,
-// or one older than them, changes nothing.
+// the terminal scored it again. The app writes its own scores to the same entry, held for the years asked under the limit
+// of that day and with its location FAIL read against the places of that day, so an entry that only repeats the score, whole
+// or held, or one older than it, changes nothing.
 function rankedSince(store: Store, id: string, r: Ranked): boolean {
   const s = getScore(store, id);
   if (!s || (r.date !== null && r.date < s.scoredAt.slice(0, 10))) return false;
   const v = s.verdicts;
+  const whole = { score: s.aiScore, gaps: [...s.gaps] };
+  const asked = s.years;
+  const written = typeof asked !== "number" ? [whole] : [
+    whole, ...[BELOW_GOOD, POOR].map((ceiling) => ({ score: Math.min(s.aiScore, ceiling), gaps: leadYears({ gaps: whole.gaps, ar: null }, asked).gaps })),
+  ];
   return (
-    s.aiScore !== r.score || JSON.stringify(s.reasons) !== JSON.stringify(r.strengths) || JSON.stringify(s.gaps) !== JSON.stringify(r.gaps) ||
-    !v || v.location !== r.verdicts.location || v.language !== r.verdicts.language
+    !written.some((w) => w.score === r.score && JSON.stringify(w.gaps) === JSON.stringify(r.gaps)) || JSON.stringify(s.reasons) !== JSON.stringify(r.strengths) ||
+    !v || (v.location !== r.verdicts.location && v.location !== "FAIL") || v.language !== r.verdicts.language
   );
 }
 
@@ -452,7 +506,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     }
     if (sent.length === 0) return null;
 
-    const input = batchInput(opts.lang, opts.student ?? null, sent);
+    const input = batchInput(opts.lang, opts, sent);
     const runId = startScoreRun(store, { runtime, model, effort, lang: opts.lang, jobs: sent.length });
     const started = performance.now();
     let usage: Usage | null = null;
@@ -469,7 +523,8 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
         else if (it.status === "not_a_posting") fail(job.id, "no_posting", it.summary.slice(0, 200), true);
         else {
           // A posting that asks for a current student is held below Good unless the user is one, and says so in "What is
-          // missing" (students.ts). /rank's record gets the same scores, so it never scores the job higher again.
+          // missing" (students.ts). /rank's record gets the same scores, so it never scores the job higher again. The hold
+          // for the years asked follows the person's limit, which can change, so the store keeps the score without it.
           const held = requiresEnrolment(job.description) !== null && opts.student !== true ? studentHold(it, opts.student ?? null) : it;
           saveScores(store, runId, [{
             jobId: job.id, aiScore: overall(held.scores), reasons: held.strengths, gaps: held.gaps, ar: held.ar && { reasons: held.ar.strengths, gaps: held.ar.gaps },
@@ -479,9 +534,10 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
           done.add(job.id);
           emit(job.id, "scored");
           const v = held.verdicts;
+          const shown = yearsHold(held, opts.yearsLimit ?? null);
           shared.push({
-            key: job.upstreamKey, status: "scored", scores: held.scores, location_verdict: v.location, language_gate: v.language,
-            language_note: v.languageNote, deadline: v.deadline, strengths: held.strengths, gaps: held.gaps, guard,
+            key: job.upstreamKey, status: "scored", scores: shown.scores, location_verdict: opts.places ? locationVerdict(v.location, job.location, opts.places) : v.location, language_gate: v.language,
+            language_note: v.languageNote, deadline: v.deadline, strengths: shown.strengths, gaps: shown.gaps, guard,
           });
         }
       }

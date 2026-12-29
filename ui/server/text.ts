@@ -243,6 +243,38 @@ export function inSaudiArabia(text: string): boolean {
   return namesCountry(text) || [...places(text)].some((p) => p !== "remote");
 }
 
+// A place text that lists several places writes them "Riyadh, Saudi Arabia; Dubai, United Arab Emirates", as the
+// ats-search readers do. The places of a text, in its order; the text itself when it lists one.
+export const placesIn = (text: string): string[] => {
+  const each = text.split(/\s*[;؛]\s*/).map((p) => p.trim()).filter(Boolean);
+  return each.length ? each : [text];
+};
+
+// One text for the places the given texts name, each said once: a place named again, or a wider one around a place
+// already named, adds nothing, and a text that states no place, or names none the app can read, adds nothing beside
+// one that does. Null when none states a place.
+export function joinPlaces(texts: readonly (string | null | undefined)[]): string | null {
+  const stated = texts.flatMap((t) => (t ? placesIn(t) : [])).filter(statesPlace);
+  const named = stated.filter((t) => namesPlace(t) || isRemote({ location: t }));
+  const out: string[] = [];
+  for (const one of named.length ? named : stated) {
+    if (out.some((o) => samePlaceName(o, one) || saysLess(one, o))) continue;
+    out.splice(0, out.length, ...out.filter((o) => !saysLess(o, one)), one);
+  }
+  return out.join("; ") || null;
+}
+
+// A text that lists several places with the ones the user allows first, so the place shown first is one of theirs.
+export function wantedFirst(location: string, allowed: readonly string[]): string {
+  const each = placesIn(location);
+  if (each.length < 2 || allowed.length === 0) return location;
+  const rank = new Map(each.map((p) => [p, FITS.indexOf(placeFit(p, allowed))]));
+  return each.toSorted((a, b) => rank.get(a)! - rank.get(b)!).join("; ");
+}
+
+// Whether two texts list the same places, in any order.
+export const samePlaces = (a: string, b: string): boolean => placesIn(a).sort().join("; ") === placesIn(b).sort().join("; ");
+
 // How a posting's place meets the places a user allows.
 //   yes:   it names an allowed city, or an allowed region or a city in one.
 //   broad: it names only a region or only the country, and the user allows a place inside it. It cannot be judged
@@ -252,7 +284,15 @@ export function inSaudiArabia(text: string): boolean {
 // A country in the allowed list ("Saudi Arabia") stands for the whole country only when the list names no city or
 // region; beside cities it only lets the country-only postings through, as `broad`. So "Riyadh, Saudi Arabia" never
 // makes Jeddah pass.
-export function placeFit(location: string, allowed: readonly string[]): "yes" | "broad" | "no" | "unknown" {
+// A text that lists several places ("Dubai; Riyadh") meets them as well as its best one does: a job open in a place the
+// user allows is in it, whatever other places it is also open in.
+export type PlaceFit = "yes" | "broad" | "unknown" | "no";
+const FITS: readonly PlaceFit[] = ["yes", "broad", "unknown", "no"];
+export function placeFit(location: string, allowed: readonly string[]): PlaceFit {
+  return placesIn(location).map((one) => onePlaceFit(one, allowed)).reduce((a, b) => (FITS.indexOf(b) < FITS.indexOf(a) ? b : a), "no");
+}
+
+function onePlaceFit(location: string, allowed: readonly string[]): PlaceFit {
   const here = places(location);
   const wanted = allowed.flatMap((want) => [...places(want)].filter((p) => p !== "remote"));
   const countryOnly = allowed.filter((want) => namesCountry(want) && ![...places(want)].some((p) => p !== "remote"));
@@ -486,9 +526,14 @@ function splitRegion(place: string): string[] {
 
 // A place text with its repeats taken out, so one place reads one way: "Riyadh, Riyadh, Saudi Arabia" and "Riyadh,
 // Riyadh Region, Saudi Arabia" both read "Riyadh, Saudi Arabia". A part that repeats the one before it, or names the
-// region of a city already named ("Dammam, Eastern Province"), says nothing more.
+// region of a city already named ("Dammam, Eastern Province"), says nothing more. Each place of a text that lists several
+// is read on its own.
 export function normalizeLocation(text: string | null | undefined): string | null {
-  const parts = (text ?? "").split(/\s*[,،]\s*/).map((p) => p.trim()).filter(Boolean).flatMap(splitCountry);
+  return [...new Set(placesIn(text ?? "").map(normalizePlace).filter((p) => p !== null))].join("; ") || null;
+}
+
+function normalizePlace(text: string): string | null {
+  const parts = text.split(/\s*[,،]\s*/).map((p) => p.trim()).filter(Boolean).flatMap(splitCountry);
   if (parts.length === 0) return null;
   const out: string[] = [];
   for (const part of parts) {
@@ -504,7 +549,7 @@ export function normalizeLocation(text: string | null | undefined): string | nul
 // The place a location text starts with ("Riyadh" of "Riyadh, Saudi Arabia"). Null when that is the country alone or
 // "Remote": neither is a place to leave out.
 export function placeOf(location: string | null): string | null {
-  const first = location?.split(/[,،(]/)[0]?.trim();
+  const first = location?.split(/[,،;؛(]/)[0]?.trim();
   if (!first) return null;
   const named = places(first);
   return named.has("remote") || (named.size === 0 && inSaudiArabia(first)) ? null : first;

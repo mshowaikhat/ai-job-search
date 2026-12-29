@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { yearsLimit } from "./choices.ts";
 import { companyMatcher, fillLinkedInUrl, isFollowed, linkedinCompanySlug, loadCompanies, replaceLinkedInUrl, type Company, type CompanyList } from "./companies.ts";
 import {
   addProposals, checkRecord, companyJobs, doorsDue, finishScoreRun, lastSearched, leftOutCompanies, linkedinCompanyId, listRules, open, scoringQueue, setHeldBack, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
@@ -255,7 +256,7 @@ export function learnLinkedInPages(ws: Workspace, pages: PageEvidence): string[]
 }
 
 // Everything a refresh needs: the user's files read and checked, the DB open,
-// and the sources to run (only `only` when given). Throws RunError with the
+// and the sources to run (only the one or ones `only` names, when given). Throws RunError with the
 // fix when a file is broken or there is nothing to run. A full check leaves out the LinkedIn searches whose last run
 // began at or after `since` (by default an hour before `now`; null leaves none out). A source left with nothing to read
 // is not run. `scheduled` is the check the scheduled task runs (scripts/refresh.ts --notify): only it leaves browser
@@ -263,7 +264,7 @@ export function learnLinkedInPages(ws: Workspace, pages: PageEvidence): string[]
 export function planRefresh(
   ws: Workspace,
   { only, timeoutS = DEFAULT_TIMEOUT_S, runner = systemRunner, io, now = new Date(), since = new Date(now.getTime() - RECENT_MS), scheduled = false }: {
-    only?: string; timeoutS?: number; runner?: Runner; io?: CheckIo; now?: Date; since?: Date | null; scheduled?: boolean;
+    only?: string | readonly string[]; timeoutS?: number; runner?: Runner; io?: CheckIo; now?: Date; since?: Date | null; scheduled?: boolean;
   } = {},
 ): Planned {
   const prefs = loadPreferences(ws.prefs);
@@ -271,6 +272,7 @@ export function planRefresh(
   const loaded = loadCompanies(ws.companies, "followed");
   if (!loaded.ok) throw new RunError(`cannot use ${ws.companies}:\n${loaded.errors.map((e) => `  ${e}`).join("\n")}`);
   const off = linkedinOffNote(ws, prefs.prefs);
+  const named = [only ?? []].flat();
   if (only === LINKEDIN && off) throw new RunError(off);
 
   mkdirSync(dirname(ws.db), { recursive: true });
@@ -281,7 +283,7 @@ export function planRefresh(
   // A check of one source (a company's "Look now") reads it whatever the rotation says; a full check reads what it picks.
   const plan = only ? null : planPress(all, (source) => checkRecord(store, source), now, { scheduled });
   if (plan) setHeldBack(store, plan.held, now.toISOString());
-  const check = plan ? plan.check : all.filter((s) => s.name === only);
+  const check = plan ? plan.check : all.filter((s) => named.includes(s.name));
   if (plan && check.length === 0 && all.length > 0) {
     store.db.close();
     throw new RunError("nothing to check now: every followed company failed its last two checks, and each is checked again a day after its last");
@@ -291,14 +293,14 @@ export function planRefresh(
   if (sources.length === 0 && leftOut === 0) {
     store.db.close();
     const found = all.length ? `installed: ${all.map((s) => s.name).join(", ")}` : "none installed under .agents/skills/*/cli";
-    throw new RunError([only ? `no source named ${only} (${found})` : `no job sources: ${found}`, off].filter(Boolean).join("\n"));
+    throw new RunError([only ? `no source named ${named.join(" or ")} (${found})` : `no job sources: ${found}`, off].filter(Boolean).join("\n"));
   }
   return { store, prefs: prefs.prefs, sources, leftOut, held: plan?.held ?? [], linkedinPages };
 }
 
 export type ScoreOutcome = { runtime: Runtime | null; report: ScoreReport | { outcome: "not_chosen" } };
 
-export type ScoreRequest = Pick<ScoreOptions, "lang" | "ids" | "asked" | "onJob" | "limit" | "stopped" | "student"> & { installed?: (r: Runtime) => boolean };
+export type ScoreRequest = Pick<ScoreOptions, "lang" | "ids" | "asked" | "onJob" | "limit" | "stopped" | "student" | "yearsLimit" | "places"> & { installed?: (r: Runtime) => boolean };
 
 // Scores the queued jobs (or `ids`) with the AI the user chose, against the rubric built from the store's repo, and
 // shares the results with /rank's record in that repo. With no choice it does nothing; no CLI is ever picked for the
@@ -371,8 +373,8 @@ export async function proposeRules(store: Store, choice: ScoringChoice | null, p
   }
 }
 
-// After a check, by the same rule for the CLI and the UI: with `scoring.auto` on, the AI scores up to
-// `scoring.perCheck` jobs from the head of the queue; the rest stay queued. `score` is injected so tests never call a
+// After a check, by the same rule for the CLI and the UI: with `scoring.auto` on, the AI scores the
+// queue, or `scoring.perCheck` jobs from its head when the user set a limit; the rest then stay queued. `score` is injected so tests never call a
 // paid runtime.
 export async function scoreAfterRefresh(
   store: Store,
@@ -384,7 +386,7 @@ export async function scoreAfterRefresh(
   // With no choice, the run below says so; "bun run score" would only say the same.
   const auto = autoScoring(prefs.scoring);
   if (prefs.scoring !== null && (!auto.on || skip)) return [`${queued} jobs queued for scoring: bun run score`];
-  const { runtime, report } = await run(store, prefs.scoring, { lang, limit: auto.perCheck, student: studentOf(prefs) });
+  const { runtime, report } = await run(store, prefs.scoring, { lang, limit: auto.perCheck ?? undefined, student: studentOf(prefs), yearsLimit: yearsLimit(prefs), places: prefs.locations.allowed });
   return describeScoring(runtime, report);
 }
 

@@ -13,6 +13,7 @@ export { RUNTIMES, type Runtime };
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 import { PYTHON } from "../python.ts";
+import { causeOf } from "./cause.ts";
 
 // The AI the user chose for scoring. Effort is the runtime's own level
 // (claude --effort, opencode --variant); null leaves the runtime's default.
@@ -20,9 +21,11 @@ export interface ScoringChoice {
   runtime: Runtime;
   model: string;
   effort: string | null;
-  // Scoring after each check, on unless false, and how many jobs it scores at most (score.ts autoScoring).
+  // Scoring after each check, on unless false, and how many jobs it scores at most (score.ts autoScoring): absent or
+  // null is no limit. perCheckSet says the person gave the number (choices.ts chosenPerCheck).
   auto?: boolean;
-  perCheck?: number;
+  perCheck?: number | null;
+  perCheckSet?: boolean;
 }
 
 export const isInstalled = (r: Runtime) => Bun.which(r) !== null;
@@ -190,7 +193,7 @@ export function parseClaudeBatch(lines: readonly Line[]): { answer: unknown; usa
     // An API error arrives as a "success" result marked is_error; the word says nothing about it.
     const why = [result.subtype === "success" ? null : result.subtype, result.api_error_status, result.result].filter((v) => v != null && v !== "").join(": ");
     const problem = scoringProblem(why);
-    throw new Stop(problem, `claude: ${why.slice(0, 300)}`, problem === "failed" ? REFUSED_REQUEST.has(result.api_error_status) : undefined);
+    throw new Stop(problem, `claude: ${why.slice(0, 300)}`, problem === "failed" ? REFUSED_REQUEST.has(result.api_error_status) && causeOf(why) !== "signed_out" : undefined);
   }
   return { answer: result.structured_output ?? result.result ?? null, usage: claudeUsage(result, lines) };
 }

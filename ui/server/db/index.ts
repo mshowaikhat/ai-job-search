@@ -4,22 +4,24 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
-import type { WorkMode } from "../choices.ts";
+import { linkKeys, listsJob, type LineJob } from "../tracker.ts";
+import { seeksEntry, yearsLimit, type WorkMode } from "../choices.ts";
 import {
   certainKey, cleanUrl, silentMerges, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
 } from "../dedup.ts";
-import { applyFilters, type FilterName, type Label } from "../filters.ts";
+import { applyFilters, locationVerdict as readLocation, type FilterName, type Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
 import { companyMatcher, type Company } from "../companies.ts";
 import { closingDate } from "../closing.ts";
-import { matches } from "../search.ts";
+import { forGraduates, yearsStated } from "../level.ts";
+import { foundInLook, matches, newInLook, type LookFound } from "../search.ts";
 import {
-  JUDGED, programFor, requiresEnrolment, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
+  JUDGED, programFor, requiresEnrolment, stageOf, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
   type Why, type WhyCode,
 } from "../relevance.ts";
-import { namesPlace, normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
+import { joinPlaces, namesPlace, normalizeLocation, placeFit, placesIn, samePlaces, saysLess, statesPlace, wantedFirst, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import { counts, isInterest, type Door } from "../discover/doors.ts";
 import type { Doubt } from "../discover/careers_check.ts";
@@ -30,7 +32,7 @@ import type { ReadHow } from "../fetch/read.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
-import { FITS, fitOf, type Band, type FailReason, type Fit, type Lang, type ScoringProblem, type Usage, type Verdict, type Verdicts, type YearsAsked } from "../scoring/score.ts";
+import { bandOf, FITS, fitOf, leadYears, yearsCeiling, type Band, type FailReason, type Fit, type Lang, type ScoringProblem, type Usage, type Verdict, type Verdicts, type YearsAsked } from "../scoring/score.ts";
 import {
   setAsideBy, type MatchField, type Proposal, type Rule, type RuleHit, type RuleMatch, type RuleState,
   type SkipEvidence,
@@ -69,28 +71,87 @@ export interface Store {
   readonly repo: string;
 }
 
+// Every transaction in this module writes, so each takes the write lock as it begins and waits for it (busy_timeout). One
+// that read first and asked for the lock at its first write would fail at once with "database is locked" whenever
+// another program wrote in between, whatever the timeout.
+class JobsFile extends Database {
+  override transaction<A extends any[], T>(fn: (...args: A) => T): ReturnType<typeof Database.prototype.transaction<A, T>> {
+    return super.transaction(fn).immediate as ReturnType<typeof Database.prototype.transaction<A, T>>;
+  }
+}
+
+const isLocked = (err: unknown) => /^SQLITE_BUSY/.test(String((err as { code?: unknown } | null)?.code));
+// How long opening is tried again while another program holds the file.
+const OPEN_FOR_MS = 15_000;
+
+// Opens the file, and again while another program holds it: moving a file to WAL and bringing an older one up to date
+// need it alone for a moment, which the busy timeout does not always wait for.
 export function open(path: string, repo = REPO_ROOT): Store {
-  const db = new Database(path, { create: true, strict: true });
-  db.exec("PRAGMA foreign_keys = ON");
+  const until = Date.now() + OPEN_FOR_MS;
+  for (let first = true; ; first = false) {
+    const db = new JobsFile(path, { create: true, strict: true });
+    try {
+      prepare(db, path, first);
+      return { db, repo };
+    } catch (err) {
+      db.close();
+      if (!isLocked(err) || Date.now() > until) throw err;
+      Bun.sleepSync(20 + Math.random() * 80);
+    }
+  }
+}
+
+function prepare(db: Database, path: string, first: boolean): void {
   // The UI server and the CLI scripts share this file; a writer waits for the other rather than failing.
   db.exec("PRAGMA busy_timeout = 5000");
+  db.exec("PRAGMA foreign_keys = ON");
   const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
   if (user_version > SCHEMA_VERSION) {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
   }
+  // WAL: a reader and a writer do not wait for each other. What was written last is in jobs.db-wal beside the file until
+  // SQLite moves it over, so a copy of jobs.db alone may lack it: copy with copyStore. The file stays in WAL once moved.
+  const { journal_mode } = db.query<{ journal_mode: string }, []>("PRAGMA journal_mode = WAL").get()!;
+  // A write then holds the lock for well under a millisecond instead of a flush to the disk, so a press waits far less
+  // for a busy program. A crash of the app loses nothing; a power cut can lose the last moments, never harm the file.
+  if (journal_mode === "wal") db.exec("PRAGMA synchronous = NORMAL");
   widenRunPurposes(db);
   addScoreYears(db);
+  const older = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'").get() !== null;
   // One transaction: a new file is written once rather than once per statement, and an older one is brought up to
-  // date whole or not at all. It locks the file only if a statement writes, so opening a current file waits on no one.
-  db.transaction(() => {
+  // date whole or not at all. The first try locks the file only if a statement writes, so opening a current file waits on
+  // no one; a try after that waits for the lock.
+  const bringUpToDate = Database.prototype.transaction.call(db, () => {
     db.exec(SCHEMA);
     widenSkipReasons(db);
     addColumns(db);
     dropRuleStrength(db);
     dropPageChrome(db);
     normalizeLocations(db);
-  })();
-  return { db, repo };
+    startRecheck(db, older);
+  });
+  if (first) bringUpToDate();
+  else bringUpToDate.immediate();
+}
+
+// The whole store as the bytes of one file, with what still waits in jobs.db-wal. Bytes 18 and 19 of the header say WAL
+// (2) or not (1): the copy has no WAL beside it, so it says not, and opens anywhere, read-only too.
+function wholeStore(db: Database): Buffer {
+  const bytes = db.serialize();
+  bytes[18] = bytes[19] = 1;
+  return bytes;
+}
+
+// Copies the store at `from` to `to`, whole even while the app has it open.
+export function copyStore(from: string, to: string): void {
+  const db = new Database(from, { readonly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, wholeStore(db));
+  } finally {
+    db.close();
+  }
 }
 
 // A LinkedIn posting read as a whole page, which is what the ladder gives a job a company's list linked to, holds the
@@ -138,13 +199,22 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers', 'describe'))"],
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
   ["derived_state", "max_years", "INTEGER CHECK (max_years >= 0)"],
+  ["derived_state", "years_limit", "INTEGER CHECK (years_limit >= 0)"],
+  ["derived_state", "places", "TEXT CHECK (places IS NULL OR json_valid(places))"],
+  ["derived_state", "entry", "INTEGER CHECK (entry IN (0, 1))"],
+  ["derived_state", "scoring", "INTEGER CHECK (scoring IN (0, 1))"],
+  ["jobs", "years_stated", "INTEGER"],
+  ["jobs", "for_graduates", "INTEGER CHECK (for_graduates IN (0, 1))"],
   ["linkedin_queue", "sending", "INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))"],
   ["jobs", "spans_places", "INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1))"],
   ["source_runs", "board", "INTEGER"],
   ["source_runs", "in_places", "INTEGER"],
+  ["source_runs", "pid", "INTEGER"],
+  ["score_runs", "pid", "INTEGER"],
   ["linkedin_requests", "server_failed", "INTEGER NOT NULL DEFAULT 0"],
   ["careers_pages", "doubt", "TEXT CHECK (doubt IS NULL OR json_valid(doubt))"],
   ["jobs", "title_from_kind", "INTEGER NOT NULL DEFAULT 0 CHECK (title_from_kind IN (0, 1))"],
+  ["jobs", "was_in_place", "INTEGER CHECK (was_in_place IN (0, 1))"],
 ];
 
 function addColumns(db: Database): void {
@@ -311,7 +381,8 @@ export const jobId = (job: JobInput): string => job.vendorKey ?? certainKey(job)
 // that key is the same posting: it is marked as seen again, an empty description
 // or detail id is filled in from this reading, and `created` is false. Its place is the one this reading states, unless
 // that says less than the stored one (text.ts saysLess), states none, or names no place the app can read where the
-// stored one does (text.ts namesPlace); `moved` says the place changed.
+// stored one does (text.ts namesPlace); `moved` says the place changed. Only the source that stored the job can move it:
+// another source that reads the same job in another place adds that place to the ones it has.
 export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean; moved: boolean } {
   const { db } = store;
   const id = jobId(job);
@@ -323,8 +394,8 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       .query(
         `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, remote, posted_at, salary_text,
            salary_min, salary_max, salary_currency, salary_period, employment_type, description, description_source, description_at,
-           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on, spans_places, title_from_kind)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on, spans_places, title_from_kind, was_in_place)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
@@ -336,8 +407,9 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
         job.closesOn ?? null, job.closesOn ?? null, job.spansPlaces ? 1 : 0, job.titleFromKind ? 1 : 0,
       );
     if (inserted.changes === 0) {
-      const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)!.location;
-      const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && (saysLess(place, stored) || (namesPlace(stored) && !namesPlace(place))));
+      const { location: stored, source } = db.query<{ location: string | null; source: string }, [string]>("SELECT location, source FROM jobs WHERE id = ?").get(id)!;
+      const read = source === job.source ? place : joinPlaces([stored, place]);
+      const moved = statesPlace(read) && !(statesPlace(stored) && (samePlaces(read, stored) || saysLess(read, stored) || (namesPlace(stored) && !namesPlace(read))));
       // A closing date the source states again replaces the stored one: a board may extend a posting. A source that
       // lists only the user's places says the job is in them. A title stored with an entity in it, from before titles
       // were decoded where they enter (fetch/detect.ts plainTitle), takes this reading's.
@@ -349,7 +421,7 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
            description = coalesce(description, ?3), location = coalesce(?7, location), spans_places = min(spans_places, ?8),
            title = CASE WHEN title GLOB '*&*;*' THEN ?9 ELSE title END
          WHERE id = ?4`,
-      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? place : null, job.spansPlaces ? 1 : 0, job.title);
+      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? read : null, job.spansPlaces ? 1 : 0, job.title);
       if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
       if (job.picture) keepPicture(store, id, job.picture);
       return { id, created: false, moved };
@@ -411,9 +483,18 @@ export function getSkip({ db }: Store, id: string): { reasons: SkipReason[]; not
 // Moves a job to `to`. Reaching `to` again is a no-op, and `drafted` on a job
 // already tracked upstream rewrites the tracker entry, which is itself idempotent.
 // `fields` fills the tracker columns this DB does not hold.
+// The job leaves this DB's lists only when the tracker file has a line for it: writeDrafted throws otherwise.
 export function setStatus(store: Store, id: string, to: Exclude<Target, "skipped">, fields?: TrackerFields): void {
+  // Read before the move, so a line without a link stays with the job the Tracker shows it for.
+  const jobs = to === "drafted" ? jobRefs(store) : [];
   move(store, id, to, () => {
-    if (to === "drafted") writeDrafted({ repo: store.repo, job: getJob(store, id)!, fields });
+    if (to !== "drafted") return;
+    // A copy merged into another job is tracked as that job.
+    const as = (jobs.find((j) => j.id === id) ?? jobs.find((j) => j.keys.includes(id)))!;
+    // Its claim to a line comes before that of a job nobody acted on.
+    const acted = (j: JobRef) => j === as || j.status === null || j.status === "saved";
+    const claims = [...jobs.filter(acted), ...jobs.filter((j) => !acted(j))];
+    writeDrafted({ repo: store.repo, job: getJob(store, id)!, fields, listed: listsJob(claims, as.id) });
   });
 }
 
@@ -649,7 +730,7 @@ export function getRelevance({ db }: Store, id: string): { tier: Tier; why: Why 
 const DERIVED_VERSION = 4;
 const DERIVED_CODE = (() => {
   const hash = createHash("sha256");
-  for (const file of ["filters.ts", "relevance.ts", "text.ts", "closing.ts", "choices.ts"]) {
+  for (const file of ["filters.ts", "relevance.ts", "text.ts", "closing.ts", "choices.ts", "level.ts"]) {
     try {
       hash.update(readFileSync(join(import.meta.dir, "..", file)));
     } catch {
@@ -665,6 +746,7 @@ export function prefsHash(prefs: Preferences): string {
   const basis = {
     v: DERIVED_VERSION, code: DERIVED_CODE, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
     tamheer: tamheer ?? null, student: studentOf(prefs), titles: settingsHash(prefs), maxYears: maxYearsAsked ?? null,
+    scoring: prefs.scoring !== null,
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
 }
@@ -756,8 +838,8 @@ export function titlesToJudge(store: Store, prefs: Preferences): { title: string
   return [...out.values()];
 }
 
-// Recomputes the hard-filter verdict, the title gate's tier, the stated work mode and the stated closing date of `ids`
-// (every job when left out) under `prefs`. A stored title verdict overrides the word lists unless a rule decided.
+// Recomputes the hard-filter verdict, the title gate's tier, the stated work mode, the stated closing date, the level its
+// words state and which of its places is shown first, of `ids` (every job when left out) under `prefs`. A stored title verdict overrides the word lists unless a rule decided.
 export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly string[]): void {
   const { db } = store;
   const gate = titleGate(prefs, titleVerdicts(store, settingsHash(prefs)));
@@ -766,43 +848,59 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
     `INSERT INTO job_relevance (job_id, tier, why_code, why_term) VALUES (?, ?, ?, ?)
      ON CONFLICT (job_id) DO UPDATE SET tier = excluded.tier, why_code = excluded.why_code, why_term = excluded.why_term`,
   );
+  const setPlace = db.query("UPDATE jobs SET location = ? WHERE id = ?");
+  const setInPlace = db.query("UPDATE jobs SET was_in_place = 1 WHERE id = ?");
   const setMode = db.query("UPDATE jobs SET work_mode = ? WHERE id = ?");
   // The date the source states wins over the one read from the text.
   const setCloses = db.query("UPDATE jobs SET closes_on = coalesce(ends_on, ?) WHERE id = ?");
+  const setLevel = levelWriter(db);
   const all = ids ?? db.query<{ id: string }, []>("SELECT id FROM jobs").all().map((r) => r.id);
   db.transaction(() => {
     for (const id of all) {
       const job = getJob(store, id);
       if (!job) continue;
+      const place = job.location && wantedFirst(job.location, prefs.locations.allowed);
+      if (place !== job.location) setPlace.run(place, id);
       const filtered = applyFilters(job, prefs);
       setFilterResult(store, id, filtered);
-      const titled = gate(job.title, job.door);
-      // A title already off target keeps its own reason; otherwise a posting that asks for a current student, for a user
-      // who is not one, sets the job aside.
-      const { tier, why } = titled.tier === "off_target" ? titled : (postingGate(job.description) ?? titled);
+      if (!filtered.failed.includes("location") && !filtered.labels.includes("location_unknown")) setInPlace.run(id);
+      // A posting that asks for a current student, for a user who is not one, sets the job aside whatever its title says:
+      // a title's reason gives way to a score, and this one must not.
+      const { tier, why } = postingGate(job.description) ?? gate(job.title, job.door);
       // A job that may be anywhere is not on target until its place is read (filters.ts location_unknown).
       const waits = tier === "on_target" && filtered.labels.includes("location_unknown");
       setTier.run(id, waits ? "maybe" : tier, why.code, why.term);
       const mode = workModeOf(job);
       if (mode !== job.workMode) setMode.run(mode, id);
       setCloses.run(closingDate(job.description, job.postedAt ?? job.firstSeen), id);
+      setLevel(job);
     }
   })();
+}
+
+// Stores what a posting's words say of its level (level.ts).
+function levelWriter(db: Database): (job: Pick<Job, "id" | "title" | "door" | "description">) => void {
+  const set = db.query("UPDATE jobs SET years_stated = ?, for_graduates = ? WHERE id = ?");
+  return ({ id, title, door, description }) => void set.run(yearsStated(description), Number(forGraduates(title, door, description)), id);
 }
 
 // A merge of `merged_jobs m` that folds one job's places into a job still new. Which jobs the filters hide decides
 // these (dedup.ts silentMerges), so they are made again whenever the jobs or the verdicts change.
 const PLACES_FOLD = "m.kind = 'places' AND m.into_id IN (SELECT job_id FROM job_status WHERE status = 'new')";
+// A copy in the user's places that was merged into a job still new, whose own place has since left them: that job is set
+// aside, and the copy would be hidden behind it.
+const outside = (id: string) => `EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = ${id} AND f.name = 'location' AND f.outcome = 'failed')`;
+const LEFT_BEHIND = `m.kind = 'identical' AND m.into_id IN (SELECT job_id FROM job_status WHERE status = 'new') AND ${outside("m.into_id")} AND NOT ${outside("m.job_id")}`;
 
-// Merges the copies no one needs to be asked about, for the jobs and verdicts as they are now: every places fold is
-// taken apart and made again with them. Returns how many more jobs are merged than before. The grouper folds the same
+// Merges the copies no one needs to be asked about, for the jobs and verdicts as they are now: every places fold, and
+// every copy left behind by its job, is taken apart and made again with them. Returns how many more jobs are merged than before. The grouper folds the same
 // jobs the same way under other preferences, which is what keeps its counts the Inbox's own.
 export function mergeCopies(store: Store): number {
   const { db } = store;
   const merged = () => db.query<{ n: number }, []>("SELECT count(*) AS n FROM merged_jobs").get()!.n;
   return db.transaction(() => {
     const before = merged();
-    db.query(`DELETE FROM merged_jobs AS m WHERE ${PLACES_FOLD}`).run();
+    db.query(`DELETE FROM merged_jobs AS m WHERE (${PLACES_FOLD}) OR (${LEFT_BEHIND})`).run();
     recordMerges(store, silentMerges(mergeCandidates(store), companyAliases(store), differentPairs(store)));
     return merged() - before;
   })();
@@ -820,9 +918,10 @@ export function syncVerdicts(store: Store, prefs: Preferences): boolean {
   mergeCopies(store);
   const student = studentOf(prefs);
   db.query(
-    `INSERT INTO derived_state (id, prefs_hash, student, max_years) VALUES (1, ?, ?, ?)
-     ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash, student = excluded.student, max_years = excluded.max_years`,
-  ).run(hash, student === null ? null : Number(student), prefs.maxYearsAsked ?? null);
+    `INSERT INTO derived_state (id, prefs_hash, student, max_years, years_limit, places, entry, scoring) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash, student = excluded.student, max_years = excluded.max_years, years_limit = excluded.years_limit,
+       places = excluded.places, entry = excluded.entry, scoring = excluded.scoring`,
+  ).run(hash, student === null ? null : Number(student), typeof prefs.maxYearsAsked === "number" ? prefs.maxYearsAsked : null, yearsLimit(prefs), JSON.stringify(prefs.locations.allowed), Number(seeksEntry(prefs.experience)), Number(prefs.scoring !== null));
   return true;
 }
 
@@ -848,7 +947,7 @@ export type RunOutcome = ({ outcome: "ok" } & RunCounts & { how?: ReadHow }) | {
 export type SourceRun = { id: number; source: string; startedAt: string } & (RunOutcome | { outcome: null });
 
 export function startRun({ db }: Store, source: string): number {
-  return Number(db.query("INSERT INTO source_runs (source, started_at) VALUES (?, ?)").run(source, now()).lastInsertRowid);
+  return Number(db.query("INSERT INTO source_runs (source, started_at, pid) VALUES (?, ?, ?)").run(source, now(), process.pid).lastInsertRowid);
 }
 
 // LinkedIn's queue (linkedin.ts linkedinQueue): when the last request started, the gap before the one after it, and
@@ -933,6 +1032,8 @@ export function finishRun({ db }: Store, id: number, run: RunOutcome, at = now()
 
 // A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading);
 // `seen` is one the user has opened. `score` is null until the AI scored it.
+export type Held = { score: number; asked: number; limit: number };
+
 export interface InboxJob {
   id: string;
   title: string;
@@ -957,16 +1058,20 @@ export interface InboxJob {
   // languages (they are then English), and is null for a score from before that, which the page shows as it is.
   score: {
     score: number; band: Band; fit: Fit; reasons: string[]; gaps: string[]; ar: { reasons: string[]; gaps: string[] } | null; verdicts: Verdicts | null;
+    // Set when the years the posting asks for hold the score down: the score without that, the years and the limit.
+    held: Held | null;
   } | null;
   labels: Label[];
 }
 
-// Where an Inbox job is listed. main: on target or maybe while unscored, and a Strong, Good or Moderate score (45 and
-// up). lower: a Weak score (30 to 44). set_aside: off target, a Poor score (under 30), a location or language FAIL,
-// more years of experience asked than the user allows, hidden by a hard filter, covered by a rule the user has in use,
+// Where an Inbox job is listed. main: a Strong, Good or Moderate score (45 and up), a Weak one of a job for fresh
+// graduates when the user looks for a first job, and, while no AI is chosen for scoring, every unscored job on target or
+// maybe. unscored: those jobs once an AI is chosen, until it has read them. lower: a Weak score (30 to 44). set_aside:
+// off target, a Poor score (under 30), a location or language FAIL, a posting for current students when the user is not
+// one, more years of experience asked than the user allows, hidden by a hard filter, covered by a rule the user has in use,
 // or removed by the user. Nothing is deleted: set-aside jobs stay reachable, each with its reason, until the tidy in
 // inboxGroups takes them out of view.
-export const INBOX_GROUPS = ["main", "lower", "set_aside"] as const;
+export const INBOX_GROUPS = ["main", "unscored", "lower", "set_aside"] as const;
 export type InboxGroup = (typeof INBOX_GROUPS)[number];
 export type SetAside =
   | { kind: "filter"; filters: FilterName[] }
@@ -974,7 +1079,8 @@ export type SetAside =
   | { kind: "rule"; ruleId: number; field: MatchField; term: string }
   | { kind: "low_score"; score: number }
   | { kind: "off_target"; why: Why }
-  // The AI's gate failed: the posting needs a move or a language the profile does not have. `note` quotes it.
+  // The AI's gate failed: the posting needs a move (never to one of the user's places, filters.ts locationVerdict) or a
+  // language the profile does not have. `note` quotes it.
   | { kind: "veto"; gates: ("location" | "language")[]; note: string | null }
   // The AI read that the posting asks for `asked` years of experience, more than the user's `limit`.
   | { kind: "years"; asked: number; limit: number }
@@ -1011,7 +1117,7 @@ export interface InboxEntry extends InboxJob {
   setAside: SetAside | null;
   workMode: WorkMode | null;
   text: PostingText;
-  // Other places the same job is posted in, merged into it as `places`.
+  // Other places the same job is open in: the rest of its own posting's, and those of the jobs merged into it as `places`.
   places: string[];
   // The same posting found elsewhere, merged into it as `identical`: each copy's id, source and link.
   copies: { id: string; source: string; url: string }[];
@@ -1041,27 +1147,54 @@ function withPost(store: Store, detail: (InboxEntry & { description: string | nu
 export const FIT_GROUP: Record<Fit, InboxGroup> = { strong: "main", good: "main", moderate: "main", weak: "lower", poor: "set_aside" };
 
 // The group of one job, by the rule above. A hard filter wins over everything, then a rule of the user's, then a FAIL
-// from the AI's location or language gate, then the years asked, then the score's band, then the title's tier. The
-// score is the AI's own. `years` is the fewest years of experience the AI read the posting asks for, null when it does
-// not say or was not asked; `maxYears` is the user's limit, null for none. A posting that does not say is kept.
-export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = null, years = null, maxYears = null }: {
+// from the AI's location or language gate, then a posting for students, then an unscored job's title, then the years
+// asked, then the score's band. The score is the AI's own. `years` is the fewest years of experience the AI read the
+// posting asks for, null when it does not say or no AI has read it; `maxYears` is the limit the user typed, null for
+// none. A posting that does not say is kept. What only the app's own patterns read of the years (level.ts) moves a job
+// within the list and never out of it: a wrong reading would hide a job no AI would then read. `forEntry`: the job is for fresh graduates and the user
+// looks for a first job (isForEntry). `scoring`: an AI is chosen. `kept`: the user put the job in the list themselves
+// (keptBy), so what the app reads from the posting's words does not move it.
+export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = null, years = null, maxYears = null, forEntry = false, scoring = false, kept = false }: {
   failed: readonly FilterName[]; score: number | null; tier: Tier; why: Why; verdicts?: Verdicts | null; rule?: RuleHit | null; years?: number | null;
-  maxYears?: number | null;
+  maxYears?: number | null; forEntry?: boolean; scoring?: boolean; kept?: boolean;
 }): { group: InboxGroup; setAside: SetAside | null } {
   if (failed.length) return { group: "set_aside", setAside: { kind: "filter", filters: [...failed] } };
   if (rule) return { group: "set_aside", setAside: { kind: "rule", ...rule } };
   const vetoed = verdicts ? (["location", "language"] as const).filter((g) => verdicts[g] === "FAIL") : [];
   if (vetoed.length) return { group: "set_aside", setAside: { kind: "veto", gates: vetoed, note: verdicts!.languageNote } };
   // A posting for a current student, for a user who is not one, is set aside whatever the AI scored it.
-  if (why.code === "student_only") return { group: "set_aside", setAside: { kind: "off_target", why } };
+  if (why.code === "student_only" && !kept) return { group: "set_aside", setAside: { kind: "off_target", why } };
+  if (score === null && tier === "off_target" && why.code !== "student_only") return { group: "set_aside", setAside: { kind: "off_target", why } };
   if (years !== null && maxYears !== null && years > maxYears) return { group: "set_aside", setAside: { kind: "years", asked: years, limit: maxYears } };
   if (score !== null) {
     const group = FIT_GROUP[fitOf(score)];
+    if (group === "lower" && forEntry && tier !== "off_target") return { group: "main", setAside: null };
     return { group, setAside: group === "set_aside" ? { kind: "low_score", score } : null };
   }
-  if (tier === "off_target") return { group: "set_aside", setAside: { kind: "off_target", why } };
-  return { group: "main", setAside: null };
+  return { group: scoring && !kept ? "unscored" : "main", setAside: null };
 }
+
+// The jobs the user put in the list themselves: one they moved (saved, or brought back after removing it), and one whose
+// title they told the app to keep (ownTitle).
+function keptBy({ db }: Store): (row: Pick<InboxRow, "title" | "status" | "moved">) => boolean {
+  const own = new Set(db.query<{ title: string }, [string]>("SELECT title_norm AS title FROM title_verdicts WHERE settings_hash = ? AND verdict = 'keep'").all(ANY_SETTINGS).map((r) => r.title));
+  return (row) => row.status !== "new" || row.moved === 1 || (own.size > 0 && own.has(titleKey(row.title)));
+}
+
+// The years a job is ordered and lifted by: as the AI read them once it has, else as the posting's words say.
+const yearsFor = (row: Pick<InboxRow, "yearsAsked" | "yearsRead" | "yearsStated">): number | null => (row.yearsRead === 1 ? row.yearsAsked : row.yearsStated);
+
+// Whether a job is one the user can start with: it asks for a year at most or, when it states no years, says it is for
+// fresh graduates.
+const isForEntry = (row: Pick<InboxRow, "forGraduates" | "yearsAsked" | "yearsRead" | "yearsStated">): boolean => {
+  const years = yearsFor(row);
+  return years === null ? row.forGraduates === 1 : years <= 1;
+};
+
+// Whether a job is above the level of a user who looks for a first job: more years than their limit, or a title of a
+// later career stage.
+const isAbove = (row: Pick<InboxRow, "title" | "whyCode" | "yearsAsked" | "yearsRead" | "yearsStated" | "yearsLimit">): boolean =>
+  (row.yearsLimit !== null && (yearsFor(row) ?? 0) > row.yearsLimit) || (row.whyCode === "stage" && ["mid", "senior"].includes(stageOf(row.title)?.stage ?? ""));
 
 // A job held back with its careers page: the page of a followed company that nothing ties to the company (a possible
 // namesake, careers_pages state 'held'). Its jobs are stored but wait out of the Inbox and out of scoring until the user
@@ -1079,8 +1212,11 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
     length(coalesce(j.description, '')) AS textLength, e.state AS fetchState,
     j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
-    x.score, x.ai_score AS aiScore, x.band, x.reasons, x.gaps, x.reasons_ar AS reasonsAr, x.gaps_ar AS gapsAr,
-    x.years_asked AS yearsAsked, (SELECT d.max_years FROM derived_state d) AS maxYears,
+    x.score, x.band, x.reasons, x.gaps, x.reasons_ar AS reasonsAr, x.gaps_ar AS gapsAr,
+    x.years_asked AS yearsAsked, x.years_read AS yearsRead, j.years_stated AS yearsStated, j.for_graduates AS forGraduates,
+    (SELECT d.entry FROM derived_state d) AS entry, (SELECT d.scoring FROM derived_state d) AS scoring,
+    EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL) AS moved,
+    (SELECT d.max_years FROM derived_state d) AS maxYears, (SELECT d.years_limit FROM derived_state d) AS yearsLimit, (SELECT d.places FROM derived_state d) AS wantedPlaces,
     sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline, j.closes_on AS closesOn,
     coalesce(rel.tier, 'maybe') AS tier, coalesce(rel.why_code, 'no_roles') AS whyCode, rel.why_term AS whyTerm,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels,
@@ -1099,27 +1235,57 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
 type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" | "salary"> & {
   description: string | null; workMode: WorkMode | null; door: DoorKind | null; hasText: number; textLength: number; textSource: DescriptionSource | null; textAt: string | null;
   fetchState: Exclude<TextState, "ready" | "waiting" | "not_fetched" | "closed"> | null;
-  remote: number | null; fresh: number; seen: number; score: number | null; aiScore: number | null; band: Band | null; reasons: string | null; gaps: string | null;
-  reasonsAr: string | null; gapsAr: string | null; yearsAsked: number | null; maxYears: number | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
+  remote: number | null; fresh: number; seen: number; score: number | null; band: Band | null; reasons: string | null; gaps: string | null;
+  reasonsAr: string | null; gapsAr: string | null; yearsAsked: number | null; maxYears: number | null; yearsLimit: number | null; wantedPlaces: string | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
   salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
   locationVerdict: Verdict | null; languageGate: Verdict | null; languageNote: string | null; deadline: string | null; closesOn: string | null;
+  // What the posting's words say of its level, as stored, and the preferences and moves it is judged by.
+  yearsRead: number | null; yearsStated: number | null; forGraduates: number | null; entry: number | null; scoring: number | null; moved: number;
   // Null once the job is tracked upstream.
   status: PreStatus | null; statusAt: string | null;
 };
+type ReadRow = InboxRow & { held: Held | null };
 
 type Merged = { into: string; id: string; source: string; url: string; location: string | null; kind: MergeKind };
 
 // A stored job sorted into its group, before its list entry is built: everything the lists count, order and tidy by.
-type Sorted = { row: InboxRow; group: InboxGroup; setAside: SetAside | null; text: TextState; closesOn: string | null };
+type Sorted = { row: ReadRow; group: InboxGroup; setAside: SetAside | null; text: TextState; closesOn: string | null };
 
-function sortRow(row: InboxRow, rules: readonly Rule[]): Sorted {
-  const { failed, aiScore, tier, whyCode, whyTerm, hasText, fetchState, locationVerdict, languageGate, languageNote, deadline, status, yearsAsked, maxYears } = row;
+// A scored row as it is shown: held down, with the years first in its gaps, when the posting asks for more years of
+// experience than the person's limit. The stored score is not changed, so a new limit applies to it at once.
+function holdYears(row: InboxRow): ReadRow {
+  const ceiling = yearsCeiling(row.yearsAsked, row.yearsLimit);
+  if (row.score === null || ceiling === null) return { ...row, held: null };
+  const score = Math.min(row.score, ceiling);
+  const held = score < row.score ? { score: row.score, asked: row.yearsAsked!, limit: row.yearsLimit! } : null;
+  const { gaps, ar } = leadYears({ gaps: JSON.parse(row.gaps!) as string[], ar: row.gapsAr === null ? null : { gaps: JSON.parse(row.gapsAr) as string[] } }, row.yearsAsked!);
+  return { ...row, score, band: bandOf(score), gaps: JSON.stringify(gaps), gapsAr: ar && JSON.stringify(ar.gaps), held };
+}
+
+// A scored row with the AI's location verdict as the person's places read it (filters.ts locationVerdict). The stored
+// verdict is not changed, so new places apply to it at once.
+function readPlace(row: ReadRow): ReadRow {
+  if (row.locationVerdict !== "FAIL" || row.wantedPlaces === null) return row;
+  return { ...row, locationVerdict: readLocation("FAIL", row.location, JSON.parse(row.wantedPlaces) as string[]) };
+}
+
+// What every row is judged by besides itself: the user's rules, and which jobs they put in the list themselves.
+type Judge = { rules: readonly Rule[]; isKept: ReturnType<typeof keptBy> };
+const judgeOf = (store: Store): Judge => ({ rules: listRules(store), isKept: keptBy(store) });
+
+function sortRow(stored: InboxRow, { rules, isKept }: Judge): Sorted {
+  const own = isKept(stored);
+  const row = readPlace(holdYears(stored));
+  const { failed, score, tier, whyCode, whyTerm, hasText, fetchState, locationVerdict, languageGate, languageNote, deadline, status, yearsAsked, maxYears, held } = row;
   const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
   // A job the user removed is set aside for that reason, whatever else is true of it.
-  const { group, setAside }: ReturnType<typeof inboxGroup> =
+  const sorted: ReturnType<typeof inboxGroup> =
     status === "skipped"
       ? { group: "set_aside", setAside: { kind: "removed" } }
-      : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why: { code: whyCode, term: whyTerm }, verdicts, rule: setAsideBy(rules, row), years: yearsAsked, maxYears });
+      : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score, tier, why: { code: whyCode, term: whyTerm }, verdicts, rule: setAsideBy(rules, row), years: yearsAsked, maxYears, forEntry: row.entry === 1 && isForEntry(row), scoring: row.scoring === 1, kept: own });
+  const { group } = sorted;
+  // A Poor score that only the years hold down is set aside for the years, not for the score.
+  const setAside: SetAside | null = sorted.setAside?.kind === "low_score" && held && fitOf(held.score) !== "poor" ? { kind: "years", asked: held.asked, limit: held.limit } : sorted.setAside;
   // A job kept in the Tracker has its posting fetched whatever its group (textQueue).
   const kept = status === "saved" || status === null;
   const closesOn = closingOf(row.closesOn, deadline);
@@ -1153,20 +1319,23 @@ const agencyOf = once((company) => isAgency(company));
 
 function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: readonly Merged[]): InboxEntry & { description: string | null } {
   const {
-    remote, fresh, seen, score, aiScore: _ai, band, reasons, gaps, reasonsAr, gapsAr, labels, failed: _failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt,
-    fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, ...rest
+    remote, fresh, seen, score, band, reasons, gaps, reasonsAr, gapsAr, labels, failed: _failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt,
+    fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, yearsLimit: _limit, wantedPlaces: _wanted, held,
+    yearsRead: _read, yearsStated: _stated, forGraduates: _graduates, entry: _entry, scoring: _scoring, moved: _moved, ...rest
   } = row;
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
+  const [first = null, ...more] = row.location ? placesIn(row.location) : [];
   const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
   return {
     ...job,
+    location: first,
     salary: salaryMin === null && salaryMax === null ? null : { min: salaryMin, max: salaryMax, currency: salaryCurrency, period: salaryPeriod },
     remote: remote === null ? null : remote === 1,
     fresh: fresh === 1,
     seen: seen === 1,
     score: score === null ? null : {
       score, band: band!, fit: fitOf(score), reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[],
-      ar: reasonsAr && gapsAr ? { reasons: JSON.parse(reasonsAr) as string[], gaps: JSON.parse(gapsAr) as string[] } : null, verdicts,
+      ar: reasonsAr && gapsAr ? { reasons: JSON.parse(reasonsAr) as string[], gaps: JSON.parse(gapsAr) as string[] } : null, verdicts, held,
     },
     labels: JSON.parse(labels) as Label[],
     program: programOfRow(row),
@@ -1177,13 +1346,13 @@ function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: read
     why: { code: whyCode, term: whyTerm },
     setAside,
     text: { state: text, source: hasText ? textSource : null, at: hasText ? textAt : null },
-    places: placesOf(mine),
+    places: [...new Set([...more, ...placesOf(mine)])],
     copies: mine.filter((m) => m.kind === "identical").map(({ id, source, url }) => ({ id, source, url })),
     merged: mine.filter((m) => m.kind !== "user").map(({ id, kind }) => ({ id, kind: kind as SilentMerge })),
   };
 }
 
-const placesOf = (mine: readonly Merged[]) => [...new Set(mine.filter((m) => m.kind === "places" && m.location).map((m) => m.location!))];
+const placesOf = (mine: readonly Merged[]) => [...new Set(mine.filter((m) => m.kind === "places" && m.location).flatMap((m) => placesIn(m.location!)))];
 
 // Every job merged into another, by the job it was merged into.
 function mergedInto({ db }: Store): Map<string, Merged[]> {
@@ -1200,7 +1369,7 @@ function mergedInto({ db }: Store): Map<string, Merged[]> {
 const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 };
 // `agency` here is an agency the person does not follow: one they follow is a choice, so its jobs are ordered like a
 // named employer's (the entry still marks them as an agency's).
-type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "postedAt" | "firstSeen"> & { score: { score: number } | null } & Partial<Pick<InboxEntry, "agency">>;
+type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "postedAt" | "firstSeen"> & { score: { score: number } | null } & Partial<Pick<InboxEntry, "agency">> & { above?: boolean };
 const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
 
 // How early the user ranked the place a job is in: 0 for the first place they listed (`locations.allowed` is in order
@@ -1219,7 +1388,8 @@ export function placeRank(job: Pick<InboxEntry, "location" | "places">, ranked: 
 }
 
 // Within a group: postings of a named employer, or of an agency the user follows, above another agency's, whatever their
-// fit (such a posting does not say who the user would work for); then scored jobs first, a better fit band above a worse one whatever their tier or age;
+// fit (such a posting does not say who the user would work for); then, for a user who looks for a first job, the jobs at
+// their level above those `above` it (isAbove); then scored jobs first, a better fit band above a worse one whatever their tier or age;
 // then the jobs not yet scored, on target before maybe, the latest check's first, then the most recently posted. With
 // `rankOf` (the user's ranked places) a job in an earlier place goes above one in a later place when both are in the same
 // fit band, which is how /setup's "place order" works. Without it, or with one place, the order within a band is by score.
@@ -1227,6 +1397,7 @@ export function inboxOrder(a: Ordered, b: Ordered, rankOf: (e: Ordered) => numbe
   const band = (e: Ordered) => (e.score ? FITS.indexOf(fitOf(e.score.score)) : FITS.length);
   return (
     Number(a.agency ?? false) - Number(b.agency ?? false) ||
+    Number(a.above ?? false) - Number(b.above ?? false) ||
     band(a) - band(b) ||
     rankOf(a) - rankOf(b) ||
     (b.score?.score ?? -1) - (a.score?.score ?? -1) ||
@@ -1239,8 +1410,8 @@ export function inboxOrder(a: Ordered, b: Ordered, rankOf: (e: Ordered) => numbe
 
 // The jobs `where` picks, each sorted into its group.
 function sorted(store: Store, where: string): Sorted[] {
-  const rules = listRules(store);
-  return store.db.query<InboxRow, []>(entrySql("NULL", where)).all().map((row) => sortRow(row, rules));
+  const judge = judgeOf(store);
+  return store.db.query<InboxRow, []>(entrySql("NULL", where)).all().map((row) => sortRow(row, judge));
 }
 
 // A job's list entry, without its posting text.
@@ -1272,7 +1443,7 @@ function inOrder(jobs: readonly Sorted[], merged: ReadonlyMap<string, readonly M
     }
     const order: Ordered = {
       id: row.id, tier: row.tier, fresh: row.fresh === 1, score: row.score === null ? null : { score: row.score }, postedAt: row.postedAt, firstSeen: row.firstSeen,
-      agency: agencyOf(row.company ?? "") && !isFollowed(row.company),
+      agency: agencyOf(row.company ?? "") && !isFollowed(row.company), above: row.entry === 1 && isAbove(row),
     };
     return { job, order, rank };
   });
@@ -1301,7 +1472,7 @@ const KEPT = "(s.status = 'saved' OR s.job_id IS NULL)";
 // How long a job stays in view under Set aside.
 export const TIDY_DAYS = 60;
 
-// The three groups the Inbox renders, each in list order, before any list entry is built: building one costs far more
+// The groups the Inbox renders, each in list order, before any list entry is built: building one costs far more
 // than sorting the job into its group, so each read builds only the entries it sends (`entry`). Set aside holds the jobs
 // the user removed, the latest first, then the ones the app set aside. It is tidied as it is read: a job whose posting
 // has closed, or that was removed (for one the app set aside, found) more than TIDY_DAYS ago, leaves the view. Its row
@@ -1319,6 +1490,7 @@ function inboxRead(store: Store, today: Date, order: ListOrder): Record<keyof In
     .map((l) => l.job);
   return {
     main: listedJobs.filter((job) => job.group === "main"),
+    unscored: listedJobs.filter((job) => job.group === "unscored"),
     lower: listedJobs.filter((job) => job.group === "lower"),
     setAside: [...removed, ...listedJobs.filter((job) => job.group === "set_aside" && inView(job, job.row.firstSeen))],
     entry: (job) => entryOf(job, merged),
@@ -1328,16 +1500,16 @@ function inboxRead(store: Store, today: Date, order: ListOrder): Record<keyof In
 // The Inbox read model in full: every group with every entry.
 export function inboxGroups(store: Store, today = new Date(), order: ListOrder = {}): InboxGroups {
   const read = inboxRead(store, today, order);
-  return { main: read.main.map(read.entry), lower: read.lower.map(read.entry), setAside: read.setAside.map(read.entry) };
+  return { main: read.main.map(read.entry), unscored: read.unscored.map(read.entry), lower: read.lower.map(read.entry), setAside: read.setAside.map(read.entry) };
 }
 
 // Set aside as the Inbox first shows it, closed: how many jobs it holds, and how many of each kind of programme, for the
 // programmes filter's counts.
 export type AsideCount = { count: number; programs: Record<ProgramKind, number> };
-// The Inbox as the page first reads it: the main and lower groups in full, and Set aside counted. Its jobs come by the
+// The Inbox as the page first reads it: the main, unscored and lower groups in full, and Set aside counted. Its jobs come by the
 // page (asidePage) once it is opened or searched, so a store with thousands of jobs set aside answers as fast as one with
 // none.
-export type InboxView = Omit<InboxGroups, "setAside"> & { setAside: AsideCount };
+export type InboxView = Omit<InboxGroups, "setAside"> & { setAside: AsideCount; last: LastLook | null };
 export function inboxView(store: Store, today = new Date(), order: ListOrder = {}): InboxView {
   const read = inboxRead(store, today, order);
   const programs: Record<ProgramKind, number> = { graduate: 0, tamheer: 0 };
@@ -1345,34 +1517,64 @@ export function inboxView(store: Store, today = new Date(), order: ListOrder = {
     const kind = programOfRow(job.row);
     if (kind) programs[kind]++;
   }
-  return { main: read.main.map(read.entry), lower: read.lower.map(read.entry), setAside: { count: read.setAside.length, programs } };
+  return { main: read.main.map(read.entry), unscored: read.unscored.map(read.entry), lower: read.lower.map(read.entry), setAside: { count: read.setAside.length, programs }, last: lastLook(store, read) };
+}
+
+// What the last look found, by where each job is now: listed, waiting for a score, a lower match, set aside, or the same as a job already
+// known.
+export type LastLook = LookFound & { main: number; unscored: number; lower: number; setAside: number; repeats: number };
+
+export function recordLook({ db }: Store, since: string): void {
+  db.query("INSERT INTO last_look (id, started_at, ended_at) VALUES (1, ?1, ?2) ON CONFLICT (id) DO UPDATE SET started_at = ?1, ended_at = ?2").run(since, now());
+}
+
+// The same, for a check: the line is worth less than the rest of the check, so a write that fails is only logged.
+export function noteLook(store: Store, since: string): void {
+  try {
+    recordLook(store, since);
+  } catch (err) {
+    console.error(`last look: not written: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function lastLook({ db }: Store, read: Record<keyof InboxGroups, Sorted[]>): LastLook | null {
+  const at = db.query<{ since: string; until: string }, []>("SELECT started_at AS since, ended_at AS until FROM last_look").get();
+  if (!at) return null;
+  const found = (jobs: readonly Sorted[]) => jobs.filter(({ row }) => newInLook(row, at)).length;
+  const into = db
+    .query<{ id: string }, [string, string]>("SELECT m.into_id AS id FROM merged_jobs m JOIN jobs j ON j.id = m.job_id WHERE j.first_seen BETWEEN ? AND ?")
+    .all(at.since, at.until)
+    .map((r) => r.id);
+  return { ...at, main: found(read.main), unscored: found(read.unscored), lower: found(read.lower), setAside: found(read.setAside), repeats: into.length, into: [...new Set(into)] };
 }
 
 // One page of Set aside, in its order: the jobs a search (`query`, as the Inbox's search box reads it) and the
-// programmes filter (`only`) leave, and how many they leave in all.
+// programmes filter (`only`) leave, of all of them or of what the last look found (`look`), and how many they leave in all.
 export type ProgramOnly = ProgramKind | "programs";
 export const PROGRAM_ONLY: readonly ProgramOnly[] = ["graduate", "tamheer", "programs"];
-export type AsideAsk = { query?: string; only?: ProgramOnly | null; offset?: number; limit?: number };
+export type AsideAsk = { query?: string; only?: ProgramOnly | null; look?: boolean; offset?: number; limit?: number };
 export type AsidePage = { total: number; jobs: InboxEntry[] };
 export const ASIDE_PAGE = 50;
 export const MAX_ASIDE_PAGE = 200;
-export function asidePage(store: Store, { query = "", only = null, offset = 0, limit = ASIDE_PAGE }: AsideAsk = {}, today = new Date(), order: ListOrder = {}): AsidePage {
+export function asidePage(store: Store, { query = "", only = null, look = false, offset = 0, limit = ASIDE_PAGE }: AsideAsk = {}, today = new Date(), order: ListOrder = {}): AsidePage {
   const read = inboxRead(store, today, order);
   const isOnly = (kind: ProgramKind | null) => only === null || (only === "programs" ? kind !== null : kind === only);
-  const hits = read.setAside.filter((job) => matches(job.row, query) && isOnly(programOfRow(job.row)));
+  const last = look ? lastLook(store, read) : null;
+  const hits = read.setAside.filter((job) => (!look || foundInLook(job.row, last)) && matches(job.row, query) && isOnly(programOfRow(job.row)));
   return { total: hits.length, jobs: hits.slice(offset, offset + limit).map(read.entry) };
 }
 
-// The Inbox counted, without building a list entry: how many jobs each group lists, how many of the main and lower ones
-// the latest check found, and the company of each of those, for the status line, the Companies screen and where a
+// The Inbox counted, without building a list entry: how many jobs each group lists, how many of the listed ones (all but
+// Set aside) the latest check found, and the company of each of those, for the status line, the Companies screen and where a
 // check's jobs landed. `since` counts only the jobs first seen since then.
-export type InboxTally = { main: number; lower: number; setAside: number; fresh: number; companies: (string | null)[] };
+export type InboxTally = { main: number; unscored: number; lower: number; setAside: number; fresh: number; companies: (string | null)[] };
 export function inboxTally(store: Store, { today = new Date(), since = "" }: { today?: Date; since?: string } = {}): InboxTally {
   const read = inboxRead(store, today, {});
   const mine = (jobs: readonly Sorted[]) => jobs.filter((job) => job.row.firstSeen >= since);
-  const listedJobs = mine([...read.main, ...read.lower]);
+  const listedJobs = mine([...read.main, ...read.unscored, ...read.lower]);
   return {
     main: mine(read.main).length,
+    unscored: mine(read.unscored).length,
     lower: mine(read.lower).length,
     setAside: mine(read.setAside).length,
     fresh: listedJobs.filter((job) => job.row.fresh === 1).length,
@@ -1380,18 +1582,18 @@ export function inboxTally(store: Store, { today = new Date(), since = "" }: { t
   };
 }
 
-// The Inbox as one list, as the screens before the groups read it: the main group, then the lower matches. Set-aside
+// The Inbox as one list, as the screens before the groups read it: the main group, the unscored jobs, then the lower matches. Set-aside
 // jobs are left out, as hidden jobs always were.
 export function inboxJobs(store: Store, order: ListOrder = {}): InboxEntry[] {
   const read = inboxRead(store, new Date(), order);
-  return [...read.main, ...read.lower].map(read.entry);
+  return [...read.main, ...read.unscored, ...read.lower].map(read.entry);
 }
 
 // One job the Inbox lists (new, or removed by the user) with its posting text, or null when there is none or it was
 // merged into another.
 export function inboxDetailOf(store: Store, id: string): InboxDetail | null {
   const row = store.db.query<InboxRow, [string]>(`${entrySql("j.description", "s.status IN ('new', 'skipped')")} AND j.id = ?`).get(id);
-  return withPost(store, row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []));
+  return withPost(store, row && inboxEntry(sortRow(row, judgeOf(store)), mergedInto(store).get(id) ?? []));
 }
 
 // What the Inbox's Set aside shows that the grouping alone does not say: how many jobs the user removed are in view,
@@ -1428,6 +1630,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
   };
   const filtered = new WeakMap<Preferences, { failed: FilterName[][]; folded: Set<string> }>();
   const [aliases, different] = [companyAliases(store), differentPairs(store)];
+  const isKept = keptBy(store);
   const gated = new Map<string, { tier: Tier; why: Why }[]>();
   const under = (prefs: Preferences, rules: readonly Rule[], kept: readonly string[] = []) => {
     let judged = filtered.get(prefs);
@@ -1437,6 +1640,8 @@ export function grouper(store: Store, today = new Date()): Grouper {
       filtered.set(prefs, (judged = { failed, folded }));
     }
     const { failed, folded } = judged;
+    const limit = yearsLimit(prefs);
+    const [entry, scoring] = [seeksEntry(prefs.experience), prefs.scoring !== null];
     const hash = settingsHash(prefs);
     const keep = new Set(kept.map(titleKey));
     const reads = JSON.stringify([prefs.roles, prefs.experience, prefs.excludeTitleTerms, prefs.graduatePrograms, prefs.tamheer, hash, [...keep]]);
@@ -1451,11 +1656,14 @@ export function grouper(store: Store, today = new Date()): Grouper {
       gated.set(reads, (gates = jobs.map((job): { tier: Tier; why: Why } => (job.whyCode === "student_only" ? { tier: "off_target", why: { code: "student_only", term: job.whyTerm } } : gate(job.title, job.door)))));
     }
     return new Map(
-      jobs.flatMap((job, i) =>
-        folded.has(job.id) ? [] : [[job.id, inboxGroup({
-          failed: failed[i]!, ...gates[i]!, score: job.aiScore, verdicts: job.verdicts, rule: setAsideBy(rules, job), years: job.yearsAsked, maxYears: prefs.maxYearsAsked ?? null,
-        }).group] as const],
-      ),
+      jobs.flatMap((job, i) => {
+        if (folded.has(job.id)) return [];
+        const own = isKept(job) || (keep.size > 0 && keep.has(titleKey(job.title)));
+        return [[job.id, inboxGroup({
+          failed: failed[i]!, ...gates[i]!, score: job.score === null ? null : Math.min(job.score, yearsCeiling(job.yearsAsked, limit) ?? 100), verdicts: job.verdicts && { ...job.verdicts, location: readLocation(job.verdicts.location, job.location, prefs.locations.allowed) }, rule: setAsideBy(rules, job), years: job.yearsAsked, maxYears: typeof prefs.maxYearsAsked === "number" ? prefs.maxYearsAsked : null,
+          forEntry: entry && isForEntry(job), scoring, kept: own,
+        }).group] as const];
+      }),
     );
   };
   return Object.assign(under, { view });
@@ -1464,7 +1672,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
 // Any job by id, whatever its status, with its posting text: what the Tracker opens.
 export function jobDetailOf(store: Store, id: string): InboxDetail | null {
   const row = store.db.query<InboxRow, [string]>(entrySql("j.description", "j.id = ?")).get(id);
-  return withPost(store, row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []));
+  return withPost(store, row && inboxEntry(sortRow(row, judgeOf(store)), mergedInto(store).get(id) ?? []));
 }
 
 // The jobs saved from the Inbox with no application started yet, the latest saved first: the Tracker's "To review".
@@ -1475,16 +1683,27 @@ export function savedJobs(store: Store): { job: InboxEntry; savedAt: string }[] 
     .map((l) => ({ job: l.job, savedAt: l.at }));
 }
 
-// What a tracker row is matched to a stored job by: the posting's link, or the company and title.
-export type JobRef = { id: string; urlClean: string; company: string | null; title: string; status: PreStatus | null };
+// What a tracker row is matched to a stored job by (tracker.ts jobsOfLines), the job with the better claim to a line
+// first: one already tracked, the earliest first, then a saved one. A merged copy's links count as those of the job it
+// was merged into.
+export type JobRef = LineJob & { status: PreStatus | null };
 export function jobRefs({ db }: Store): JobRef[] {
-  return db
-    .query<JobRef, []>(
-      `SELECT j.id, j.url_clean AS urlClean, c.name AS company, j.title, s.status FROM jobs j
-       LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_status s ON s.job_id = j.id
-       WHERE NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id) ORDER BY j.id`,
+  const rows = db
+    .query<Omit<JobRef, "keys"> & { url: string; urlClean: string; into: string | null }, []>(
+      `SELECT j.id, j.url, j.url_clean AS urlClean, c.name AS company, j.title, s.status, m.into_id AS "into" FROM jobs j
+       LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_status s ON s.job_id = j.id LEFT JOIN merged_jobs m ON m.job_id = j.id
+       ORDER BY CASE s.status WHEN 'saved' THEN 1 WHEN 'new' THEN 2 WHEN 'skipped' THEN 3 ELSE 0 END,
+         (SELECT max(h.id) FROM status_history h WHERE h.job_id = j.id), j.id`,
     )
     .all();
+  const byId = new Map(rows.map((r) => [r.id, { ...r, keys: [] as string[] }]));
+  for (const { id, url, urlClean } of rows) {
+    let job = byId.get(id)!;
+    for (let hops = 0; job.into && hops < rows.length; hops++) job = byId.get(job.into)!;
+    // The file holds no comma or quote, so a link with one is also known as it is written there.
+    job.keys.push(id, `url:${urlClean}`, ...(/[,"]/.test(url) ? linkKeys(url) : []));
+  }
+  return [...byId.values()].filter((j) => j.into === null).map(({ id, company, title, status, keys }) => ({ id, company, title, status, keys }));
 }
 
 // Marks a job opened. Opening it again keeps the first time.
@@ -1504,14 +1723,14 @@ export function savedCount({ db }: Store): number {
     .get()!.n;
 }
 
-// What the Inbox lists: the main group and the lower matches.
+// What the Inbox lists: every group but Set aside.
 export function inboxCount(store: Store): number {
-  const { main, lower } = inboxTally(store);
-  return main + lower;
+  const { main, unscored, lower } = inboxTally(store);
+  return main + unscored + lower;
 }
 
-// Jobs whose posting text the enrich step fetches next: kept in the Tracker, or listed in the Inbox's main or lower
-// group, with no text or with only a list's text and no place yet (PLACE_WAITS: the page is where it is said), and not
+// Jobs whose posting text the enrich step fetches next: kept in the Tracker, or listed in the Inbox outside Set
+// aside, with no text or with only a list's text and no place yet (PLACE_WAITS: the page is where it is said), and not
 // given up on (a posting taken down or past its closing date, a refusal, or a failure tried
 // `maxTries` times). A rate limit is not an answer: it is tried once more, on a later run. The kept ones first (the user
 // chose them), then on target, then the newest.
@@ -1559,8 +1778,10 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
     db.query("UPDATE jobs SET closes_on = coalesce(ends_on, ?1) WHERE id = ?2 AND description = ?3").run(closingDate(text, postedOn(db, id)), id, text);
     // A user who is not a student does not see a posting that asks for one: the text decides it only now it is here.
     const stored = db.query<{ student: number | null }, []>("SELECT student FROM derived_state").get()?.student ?? null;
-    const aside = studentGate(stored === null ? null : stored === 1)(db.query<{ d: string | null }, [string]>("SELECT description AS d FROM jobs WHERE id = ?").get(id)?.d ?? null);
-    if (aside) db.query("UPDATE job_relevance SET tier = ?, why_code = ?, why_term = ? WHERE job_id = ? AND tier <> 'off_target'").run(aside.tier, aside.why.code, aside.why.term, id);
+    const job = db.query<Pick<Job, "id" | "title" | "door" | "description">, [string]>("SELECT id, title, door, description FROM jobs WHERE id = ?").get(id);
+    if (job) levelWriter(db)(job);
+    const aside = studentGate(stored === null ? null : stored === 1)(job?.description ?? null);
+    if (aside) db.query("UPDATE job_relevance SET tier = ?, why_code = ?, why_term = ? WHERE job_id = ?").run(aside.tier, aside.why.code, aside.why.term, id);
     db.query("DELETE FROM job_enrich WHERE job_id = ?").run(id);
   })();
 }
@@ -1617,12 +1838,14 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
 
 
 
-// The jobs a check no longer keeps: outside the user's places (the location filter failed them) and never acted on.
-// A job the user saved, removed, brought back, tracked, wrote a note on or answered a duplicate question about stays,
+// The jobs a check no longer keeps: outside the user's places (the location filter failed them), never in them, and
+// never acted on. Those are the jobs whose place was not known when they were stored and turned out to be elsewhere. A
+// job that was ever in the user's places stays, set aside for its place, when the user changes the places or the
+// posting moves; one stored before the app noted that (NULL) stays too. A job the user saved, removed, brought back, tracked, wrote a note on or answered a duplicate question about stays,
 // set aside for its place, and so does a job with a score; the rest go, as if never stored, and a later check that
 // finds them in the places stores them again as new. Returns how many went.
 const OUT_OF_PLACE = `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
-       WHERE s.status = 'new'
+       WHERE s.status = 'new' AND j.was_in_place = 0
          AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
          AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
          AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)
@@ -1648,7 +1871,7 @@ function placesBackup(db: Database): void {
   const name = `jobs.before-places.${new Date(at).toISOString().slice(0, 19).replace(/:/g, "-")}Z.db`;
   const part = join(folder, `${name}.part`);
   try {
-    writeFileSync(part, db.serialize());
+    writeFileSync(part, wholeStore(db));
     renameSync(part, join(folder, name));
   } finally {
     rmSync(part, { force: true });
@@ -2072,8 +2295,8 @@ export type ScoreRun = ScoreRunBase & (
 
 export function startScoreRun({ db }: Store, run: ScoreRunStart): number {
   return Number(
-    db.query("INSERT INTO score_runs (purpose, runtime, model, effort, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(run.purpose ?? "score", run.runtime, run.model, run.effort, run.lang, run.jobs, now()).lastInsertRowid,
+    db.query("INSERT INTO score_runs (purpose, runtime, model, effort, lang, jobs, started_at, pid) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(run.purpose ?? "score", run.runtime, run.model, run.effort, run.lang, run.jobs, now(), process.pid).lastInsertRowid,
   );
 }
 
@@ -2122,8 +2345,8 @@ export interface NewScore {
   // The fewest years of experience the AI read the posting asks for. Absent when it was not asked (/rank's scores).
   years?: YearsAsked;
 }
-// score is the AI's own, the same number as aiScore: a rule sets a job aside and changes no score. `years` is null for a
-// score from before the AI was asked.
+// score is the one stored, the same number as aiScore: a rule sets a job aside and changes no score, and the hold for the
+// years asked is put on as a list reads it (holdYears). `years` is null for a score from before the AI was asked.
 export type JobScore = Omit<NewScore, "summary" | "verdicts" | "ar" | "years"> & {
   score: number; band: Band; runId: number; scoredAt: string; verdicts: Verdicts | null; years: YearsAsked | null;
 };
@@ -2202,32 +2425,28 @@ const TIER_ORDER = "CASE coalesce((SELECT r.tier FROM job_relevance r WHERE r.jo
 // The enrich step still means to fetch it: no outcome stored, or a failure it tries again (textQueue's rule).
 const TEXT_COMING = `NOT EXISTS (SELECT 1 FROM job_enrich e WHERE e.job_id = j.id AND (e.state <> 'failed' OR e.tries >= ${TEXT_TRIES}))`;
 
+// Of the jobs `where` picks, those the Inbox lists: one set aside by a rule of the user's, or for the years its words ask
+// for, is left to the user as an off-target one is.
+const listedOf = (store: Store, where: string): Set<string> => new Set(sorted(store, where).filter((job) => job.group !== "set_aside").map((job) => job.row.id));
+
 export function scoringQueue(store: Store): Job[] {
-  const rules = listRules(store);
+  const where = `${TAKES_PART} AND ${HAS_TEXT} AND ${NOT_FAILED} AND ${NOT_OFF_TARGET}`;
+  const listedJobs = listedOf(store, where);
   return store.db
     .query<{ id: string }, []>(
       `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
-       WHERE ${TAKES_PART} AND ${HAS_TEXT} AND ${NOT_FAILED} AND ${NOT_OFF_TARGET}
+       WHERE ${where}
        ORDER BY ${TIER_ORDER}, coalesce(j.posted_at, j.first_seen) DESC, j.id`,
     )
     .all()
-    .map(({ id }) => getJob(store, id)!)
-    // A job one of the user's rules sets aside is left to the user, as an off-target one is.
-    .filter((job) => !setAsideBy(rules, job));
+    .filter(({ id }) => listedJobs.has(id))
+    .map(({ id }) => getJob(store, id)!);
 }
 
 // Queued jobs whose posting text the enrich step has yet to fetch. A job whose fetch gave up is not waiting: it is
 // "couldn't read", and "Score now" on it says so.
 export function waitingForText(store: Store): string[] {
-  const rules = listRules(store);
-  return store.db
-    .query<{ id: string; title: string; company: string | null; location: string | null }, []>(
-      `SELECT j.id, j.title, c.name AS company, j.location FROM jobs j JOIN job_status s ON s.job_id = j.id LEFT JOIN companies c ON c.id = j.company_id
-       WHERE ${TAKES_PART} AND NOT (${HAS_TEXT}) AND ${NOT_FAILED} AND ${NOT_OFF_TARGET} AND ${TEXT_COMING} ORDER BY j.id`,
-    )
-    .all()
-    .filter((job) => !setAsideBy(rules, job))
-    .map(({ id }) => id);
+  return [...listedOf(store, `${TAKES_PART} AND NOT (${HAS_TEXT}) AND ${NOT_FAILED} AND ${NOT_OFF_TARGET} AND ${TEXT_COMING}`)].sort();
 }
 
 export type ScoreAttempt = { jobId: string; attempts: number; reason: FailReason; detail: string | null; failed: boolean };
@@ -2286,6 +2505,102 @@ export function scoredWithoutYears({ db }: Store): string[] {
     )
     .all()
     .map((r) => r.id);
+}
+
+// ---- "Check again" (recheck.ts): what an earlier version got wrong for this person, read from what is stored.
+
+// The notice this version gives. A later version with another one to give names it here: every file then gets a new row.
+export const RECHECK_NOTICE = "hidden-jobs";
+const RECHECK_SINCE = `(SELECT n.since FROM rechecks n WHERE n.notice = '${RECHECK_NOTICE}')`;
+
+function startRecheck(db: Database, older: boolean): void {
+  if (db.query("SELECT 1 FROM rechecks WHERE notice = ?").get(RECHECK_NOTICE)) return;
+  db.query("INSERT INTO rechecks (notice, since, older) VALUES (?, ?, ?)").run(RECHECK_NOTICE, now(), older ? 1 : 0);
+}
+
+export type RecheckNotice = { older: boolean; asked: Record<string, { at: string; total: number }> };
+export function recheckNotice({ db }: Store): RecheckNotice {
+  const row = db.query<{ older: number; asked: string }, [string]>("SELECT older, asked FROM rechecks WHERE notice = ?").get(RECHECK_NOTICE)!;
+  return { older: row.older === 1, asked: JSON.parse(row.asked) as RecheckNotice["asked"] };
+}
+// A group asked for again (a run that stopped half way) keeps the number it began with.
+export function askRecheck({ db }: Store, group: string, total: number): void {
+  db.query("UPDATE rechecks SET asked = json_insert(asked, '$.' || ?, json_object('at', ?, 'total', ?)) WHERE notice = ?").run(group, now(), total, RECHECK_NOTICE);
+}
+
+export type RecheckJob = { id: string; title: string; company: string | null; score: number | null; hasText: boolean };
+// The listed jobs scored before the notice. `moved`: the AI called the job's place a move, which set it aside, and the
+// person's places now say it is not one, so it is back. `years`: the rest, scored before the AI was asked how many years
+// a posting asks for.
+export function recheckJobs(store: Store): { moved: RecheckJob[]; years: RecheckJob[] } {
+  const listed = (where: string) =>
+    sorted(store, `${listedWhere()} AND x.scored_at < ${RECHECK_SINCE} AND ${where}`)
+      .filter((job) => job.group !== "set_aside")
+      .map(({ row }): RecheckJob => ({ id: row.id, title: row.title, company: row.company, score: row.score, hasText: row.hasText === 1 }));
+  return { moved: listed("sv.location = 'FAIL'"), years: listed("x.years_read = 0 AND coalesce(sv.location, '') <> 'FAIL'") };
+}
+
+// Whether the source's last two reads before the notice (or its only one) each counted more new jobs than are stored
+// from it: the read saved jobs and then removed some as outside the person's places. How many of those were removed by
+// mistake is not known. `again` is whether a read since then worked; `lastMs` how long its last one took.
+export function savedThenRemoved({ db }: Store, source: string): { again: boolean; lastMs: number } | null {
+  const runs = db
+    .query<{ lost: number; ms: number }, [string]>(
+      `SELECT r.new > (SELECT count(*) FROM jobs j WHERE j.source = r.source AND j.first_seen >= r.started_at
+           AND j.first_seen < coalesce((SELECT min(n.started_at) FROM source_runs n WHERE n.source = r.source AND n.id > r.id), '9999')) AS lost,
+         (julianday(r.finished_at) - julianday(r.started_at)) * 86400000 AS ms
+       FROM source_runs r WHERE r.source = ? AND r.outcome = 'ok' AND r.started_at < ${RECHECK_SINCE} ORDER BY r.id DESC LIMIT 2`,
+    )
+    .all(source);
+  if (runs.length === 0 || runs.some((r) => !r.lost)) return null;
+  const again = db.query(`SELECT 1 FROM source_runs WHERE source = ? AND outcome = 'ok' AND started_at >= ${RECHECK_SINCE} LIMIT 1`).get(source) !== null;
+  return { again, lastMs: runs[0]!.ms };
+}
+
+// The jobs of these sources first stored since `at` that the Inbox lists.
+export function listedSince(store: Store, sources: readonly string[], at: string): number {
+  const wanted = new Set(sources);
+  return sorted(store, listedWhere()).filter(({ row, group }) => group !== "set_aside" && wanted.has(row.source) && row.firstSeen >= at).length;
+}
+
+// What scoring took of late: the mean time of a call to the AI, and the price of a job when the AI program reports one.
+// Null where nothing says. Scores /rank or an agent wrote took no call of the app's, so they carry no time.
+export function scoringPace({ db }: Store): { callMs: number | null; jobUsd: number | null } {
+  return db
+    .query<{ callMs: number | null; jobUsd: number | null }, []>(
+      `SELECT avg(duration_ms) AS callMs, sum(cost_usd) / sum(CASE WHEN cost_usd IS NOT NULL THEN scored END) AS jobUsd
+       FROM (SELECT duration_ms, cost_usd, scored FROM score_runs WHERE purpose = 'score' AND outcome = 'ok' AND scored > 0 AND duration_ms > 0 ORDER BY id DESC LIMIT 10)`,
+    )
+    .get()!;
+}
+
+// Whether a scoring call began in the last two minutes and has not ended: another program (the app's server, or an
+// agent's command) may be scoring on this file. A call a crash cut off never ends, so an older one does not count.
+export function scoringNow({ db }: Store): boolean {
+  const since = new Date(Date.now() - 120_000).toISOString();
+  return db.query("SELECT 1 FROM score_runs WHERE purpose = 'score' AND finished_at IS NULL AND started_at >= ? LIMIT 1").get(since) !== null;
+}
+
+// The runs of a check's steps that processes other than `mine` began since then, the newest first: a source read
+// (`name`), titles put to the AI, or a scoring call. Its other calls to the AI are quiet work.
+export type OtherRun = { pid: number; kind: "source" | "titles" | "score"; name: string; startedAt: string; finishedAt: string | null; scored: number };
+export function otherRuns({ db }: Store, mine: number, since: string): OtherRun[] {
+  return db
+    .query<OtherRun, [number, string]>(
+      `SELECT pid, 'source' AS kind, source AS name, started_at AS startedAt, finished_at AS finishedAt, 0 AS scored
+         FROM source_runs WHERE pid <> ?1 AND started_at >= ?2
+       UNION ALL
+       SELECT pid, purpose, '', started_at, finished_at, coalesce(scored, 0) FROM score_runs WHERE pid <> ?1 AND started_at >= ?2 AND purpose IN ('titles', 'score')
+       ORDER BY startedAt DESC`,
+    )
+    .all(mine, since);
+}
+
+// When a posting's text was last fetched or tried, if that was after `since`.
+export function textsReadSince({ db }: Store, since: string): string | null {
+  return db
+    .query<{ at: string | null }, [string]>("SELECT max(at) AS at FROM (SELECT max(at) AS at FROM job_enrich UNION ALL SELECT max(description_at) FROM jobs) WHERE at > ?")
+    .get(since)!.at;
 }
 
 // Every job with a stored score that is still new: the ones /rank in the terminal may have scored again.

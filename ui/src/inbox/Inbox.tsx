@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError, ASIDE_KEY, asideKey, COMPANIES_KEY, getAside, getCompanies, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh,
-  STATUS_KEY, type AsideFilter, type InboxEntry, type InboxView, type Status,
+  STATUS_KEY, type AsideFilter, type InboxEntry, type InboxGroups, type InboxView, type Status,
 } from "../lib/api.ts";
 import { MAX_SKIP_NOTE } from "../../server/choices.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -17,13 +17,14 @@ import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
-import { List, ListSkeleton, type AsideRows, type ProgramFilter, type RowHandlers } from "./List.tsx";
+import { List, ListSkeleton, LookLine, type AsideRows, type ProgramFilter, type RowHandlers } from "./List.tsx";
 import {
-  allJobs, groupsOf, holdOf, holdOrder, isRemoved, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, removeReasons, search, sections, viewRemoved,
+  allJobs, groupsOf, holdOf, holdOrder, isRemoved, lookOnly, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, readsTexts, removeReasons, search, sections, viewRemoved,
   toScoreKey, viewSeen, viewWithout, type AsidePages, type HeldOrder,
 } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
-import { stopWords } from "../shell/findStatus.ts";
+import { causeOf } from "../../server/scoring/cause.ts";
+import { beforeScoring, stopWords } from "../shell/findStatus.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
 const NONE: InboxEntry[] = [];
@@ -48,11 +49,16 @@ export function Inbox({ status }: { status: Status | null }) {
   }, [held, inbox.data]);
   const ended = run?.finished ? run.id : null;
   const lastEnded = useRef(ended);
+  // The same when another program's scoring ends (server/elsewhere.ts).
+  const scoredElsewhere = status?.elsewhere?.phase === "scoring";
+  const wasElsewhere = useRef(scoredElsewhere);
   useEffect(() => {
-    if (ended === null || ended === lastEnded.current) return;
-    lastEnded.current = ended;
-    void client.refetchQueries({ queryKey: INBOX_KEY }).then(() => setHeld(null));
-  }, [client, ended]);
+    const own = ended !== null && ended !== lastEnded.current;
+    const others = wasElsewhere.current && !scoredElsewhere;
+    if (own) lastEnded.current = ended;
+    wasElsewhere.current = scoredElsewhere;
+    if (own || others) void client.refetchQueries({ queryKey: INBOX_KEY }).then(() => setHeld(null));
+  }, [client, ended, scoredElsewhere]);
   // The search is the address's ?q=, so a link from another screen opens the list already searched ("3 jobs in your
   // Inbox" on a company does), a reload keeps it, and the address never names a search the field no longer holds.
   const query = useParam("q") ?? "";
@@ -62,13 +68,15 @@ export function Inbox({ status }: { status: Status | null }) {
   // offered while the list holds it or the person asked for it, never after they set it aside.
   const onlyParam = useParam("only");
   const only = PROGRAM_ONLY.find((o) => o === onlyParam) ?? null;
-  // A search or the programmes filter narrows the list, and opens every group that holds a result.
-  const searching = query.trim() !== "" || only !== null;
+  // What the last look found only: the address's ?look=last.
+  const fromLook = useParam("look") === "last";
+  // A search or a filter narrows the list, and opens every group that holds a result.
+  const searching = query.trim() !== "" || only !== null || fromLook;
 
   // Set aside comes a page at a time: it can hold thousands of jobs. Its first page is read beside the list, so the group
   // opens with its rows, and drawn only once it is opened; "Show more" reads the next. The server searches it, so a
   // search finds a set-aside job that no page loaded so far holds.
-  const filter = useMemo((): AsideFilter => ({ query: query.trim(), only }), [only, query]);
+  const filter = useMemo((): AsideFilter => ({ query: query.trim(), only, look: fromLook }), [fromLook, only, query]);
   const aside = useInfiniteQuery({
     queryKey: asideKey(filter),
     queryFn: ({ pageParam }) => getAside(filter, pageParam),
@@ -82,7 +90,7 @@ export function Inbox({ status }: { status: Status | null }) {
   });
   const asideJobs = useMemo(() => aside.data?.pages.flatMap((p) => p.jobs) ?? NONE, [aside.data]);
   const view = inbox.data;
-  const all = useMemo(() => holdOrder(groupsOf(view ?? { main: NONE, lower: NONE }, asideJobs), held), [asideJobs, held, view]);
+  const all = useMemo(() => holdOrder(groupsOf(view ?? { main: NONE, unscored: NONE, lower: NONE }, asideJobs), held), [asideJobs, held, view]);
   // How many jobs Set aside holds: all of them, or as many as the search leaves (unknown until the server answers).
   const asideTotal = searching ? (aside.isPlaceholderData ? undefined : aside.data?.pages[0]?.total) : view?.setAside.count;
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = aside;
@@ -101,18 +109,26 @@ export function Inbox({ status }: { status: Status | null }) {
     // Set aside's programmes are counted by the server: few of its jobs are loaded.
     const counts = { ...(view?.setAside.programs ?? { graduate: 0, tamheer: 0 }), programs: 0 };
     counts.programs = counts.graduate + counts.tamheer;
-    for (const j of [...all.main, ...all.lower]) if (j.program) (counts[j.program]++, counts.programs++);
+    for (const j of [...all.main, ...all.unscored, ...all.lower]) if (j.program) (counts[j.program]++, counts.programs++);
     const asked = { graduate: filters?.graduatePrograms ?? null, tamheer: filters?.tamheer ?? null };
     const kinds = (["graduate", "tamheer"] as const).filter((k) => only === k || only === "programs" || (asked[k] !== false && (asked[k] === true || counts[k] > 0)));
     return { kinds, only, counts, onChange: (next) => setParam("only", next ?? "") };
   }, [all, filters?.graduatePrograms, filters?.tamheer, only, view]);
-  const groups = useMemo(() => search(only ? programsOnly(all, only) : all, query), [all, only, query]);
+  const last = view?.last ?? null;
+  const narrow = useCallback(
+    (listed: InboxGroups) => {
+      const kinds = only ? programsOnly(listed, only) : listed;
+      return search(fromLook ? lookOnly(kinds, last) : kinds, query);
+    },
+    [fromLook, last, only, query],
+  );
+  const groups = useMemo(() => narrow(all), [all, narrow]);
 
   // The rows a person can reach, in the order they are drawn.
   const visible = useMemo(() => {
     const { today, earlier } = sections(groups.main, new Date());
     const shown = (key: "lower" | "setAside") => (searching ? groups[key].length > 0 : open[key]);
-    return [...today, ...earlier, ...(shown("lower") ? groups.lower : []), ...(shown("setAside") ? groups.setAside : [])];
+    return [...today, ...earlier, ...groups.unscored, ...(shown("lower") ? groups.lower : []), ...(shown("setAside") ? groups.setAside : [])];
   }, [groups, open, searching]);
 
   const [selected, setSelected] = useState<string | null>(null);
@@ -122,8 +138,11 @@ export function Inbox({ status }: { status: Status | null }) {
   const pane = useOnePane();
 
   // A change made here is laid into what the page holds at once: the first read, and every loaded run of set-aside pages.
+  // A read of them under way began before the change and would put it back, so it is given up: the change itself, once
+  // saved, has them read again. "Show more" under way is a press of the person's, and goes on.
   const patchInbox = useCallback(
     (change: (view: InboxView) => InboxView, pages: (pages: AsidePages, filter: AsideFilter) => AsidePages) => {
+      void client.cancelQueries({ queryKey: INBOX_KEY, predicate: (q) => !q.state.fetchMeta?.fetchMore });
       client.setQueryData<InboxView>(INBOX_KEY, (v) => v && change(v));
       for (const [key, data] of client.getQueriesData<AsidePages>({ queryKey: ASIDE_KEY })) {
         if (data) client.setQueryData<AsidePages>(key, pages(data, key[2] as AsideFilter));
@@ -179,7 +198,8 @@ export function Inbox({ status }: { status: Status | null }) {
       const next = j.id === selected ? nextAfter(visible.map((v) => v.id), j.id) : selected;
       await leaveRow(rowOf(j.id), to);
       if (to === "saved") patchInbox((v) => viewWithout(v, j), (p) => pagesWithout(p, j.id));
-      else patchInbox((v) => viewRemoved(v, j), (p, f) => pagesRemoved(p, j, f));
+      else patchInbox((v) => viewRemoved(v, j), (p, f) => pagesRemoved(p, j, f, last));
+      if (to === "saved") void client.cancelQueries({ queryKey: STATUS_KEY });
       if (to === "saved") client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, savedJobs: (s.savedJobs ?? 0) + 1 });
       // The next job opens but stays unread: the removal moved onto it, the person did not choose it.
       if (j.id === selected) {
@@ -191,7 +211,7 @@ export function Inbox({ status }: { status: Status | null }) {
           await setJobStatus(j.id, { status: "new" });
           await client.invalidateQueries({ queryKey: INBOX_KEY });
           void client.invalidateQueries({ queryKey: STATUS_KEY });
-          if (j.group !== "main") setOpen((o) => ({ ...o, [j.group === "lower" ? "lower" : "setAside"]: true }));
+          if (j.group === "lower" || j.group === "set_aside") setOpen((o) => ({ ...o, [j.group === "lower" ? "lower" : "setAside"]: true }));
           setFrom(0);
           setSelected(j.id);
           requestAnimationFrame(() => rowOf(j.id)?.scrollIntoView({ block: "nearest" }));
@@ -253,7 +273,7 @@ export function Inbox({ status }: { status: Status | null }) {
         else void client.invalidateQueries();
       }
     },
-    [client, failed, followed, patchInbox, selected, settings, t, visible],
+    [client, failed, followed, last, patchInbox, selected, settings, t, visible],
   );
 
   // "Bring back": a job the user removed is listed as new again, where it was.
@@ -387,11 +407,21 @@ export function Inbox({ status }: { status: Status | null }) {
     );
   }
 
-  const total = all.main.length + all.lower.length + (view?.setAside.count ?? 0);
-  const looking = status ? status.activity.phase === "checking" || status.activity.phase === "reading" : false;
+  const total = all.main.length + all.unscored.length + all.lower.length + (view?.setAside.count ?? 0);
+  const looking = readsTexts(status);
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
   // Where "Find new jobs" looks, as the person set it up: LinkedIn only when it is on.
   const looksAt = !status || (status.linkedin && status.followedCompanies > 0) ? "both" : status.linkedin ? "linkedin" : "companies";
+
+  // The last run stopped on a problem: it says why in place of the count, until a later run works. The run this page
+  // watched says so first; after the app was closed and opened again, the failure the app kept does. While a check has
+  // not come to its scoring yet the app's word is the newer one: it asked the AI program whether it is signed in.
+  const early = beforeScoring(status);
+  const kept = status?.failures.find((f) => f.kind === "scoring") ?? null;
+  const stopped = !early && run?.finished?.outcome === "error" ? run.finished : kept;
+  const stoppedOn = stopped ? stopWords(stopped.problem, stopped.error, words) : null;
+  // Known before the check has found anything, so it is said with nothing waiting for a score yet.
+  const signedOut = early && kept?.problem === "failed" && causeOf(kept.error) === "signed_out";
 
   // Nothing to list at all: say why, and offer the step that fills the list.
   if (total === 0) {
@@ -399,7 +429,7 @@ export function Inbox({ status }: { status: Status | null }) {
       <Frame scene="inbox" className="inbox">
         <Panel className="inbox-solo" data-empty={looking ? "looking" : noSources ? "no-sources" : status?.lastRun ? "done" : "first"}>
           {looking ? (
-            <State title={t("empty.looking.title")} body={t("empty.looking.body")} />
+            <State title={t("empty.looking.title")} body={signedOut && stoppedOn ? `${stoppedOn.title}. ${stoppedOn.body}` : t("empty.looking.body")} />
           ) : noSources ? (
             <State title={t("empty.noSources.title")} body={t("empty.noSources.body")}>
               <Button variant="primary" icon="plus" onClick={() => navigate("/companies")}>
@@ -424,23 +454,23 @@ export function Inbox({ status }: { status: Status | null }) {
   const waiting = status?.scoring.waiting ?? queue?.queued.length ?? 0;
   const waitingText = status?.scoring.waitingText ?? queue?.waitingText.length ?? 0;
   const scoring = !!run && !run.finished;
+  // Another program scoring takes the same jobs, so nothing is offered to score beside it.
+  const scoringElsewhere = status?.elsewhere?.phase === "scoring";
   const stopping = scoring && run.stopping;
-  // The last run stopped on a problem: it says why in place of the count, until a later run works. The run this page
-  // watched says so first; after the app was closed and opened again, the failure the app kept does.
-  const stopped = run?.finished?.outcome === "error" ? run.finished : (status?.failures.find((f) => f.kind === "scoring") ?? null);
-  const stoppedOn = stopped ? stopWords(stopped.problem, stopped.error, words) : null;
+  const stopNote = stoppedOn && !scoring && !scoringElsewhere && (
+    <>
+      <strong className="list-note-title">{stoppedOn.title}</strong>
+      <span className="list-note-body" title={stoppedOn.detail && t("cause.said", { said: stoppedOn.detail })}>
+        {stoppedOn.body}
+      </span>
+    </>
+  );
   const note =
     status && !status.scoring.chosen && waiting + waitingText > 0 ? (
       <p className="list-note">{t("inbox.chooseAi")}</p>
     ) : waiting > 0 ? (
-      <p className="list-note" data-tone={stoppedOn && !scoring ? "error" : undefined}>
-        {stoppedOn && !scoring ? (
-          <span className="list-note-text" title={stoppedOn.detail && t("cause.said", { said: stoppedOn.detail })}>
-            {stoppedOn.text}
-          </span>
-        ) : (
-          <span className="list-note-text">{count(toScoreKey(status?.activity), waiting)}</span>
-        )}
+      <div className="list-note" data-tone={stopNote ? "error" : undefined}>
+        {stopNote || <span className="list-note-text">{count(toScoreKey(status?.activity), waiting)}</span>}
         <span className="list-note-actions">
           {/* A run can be stopped; it ends after the batch in flight is saved. While it stops, "Score N more" keeps it going. */}
           {scoring && (
@@ -448,20 +478,28 @@ export function Inbox({ status }: { status: Status | null }) {
               {t("find.stopScoring")}
             </Button>
           )}
-          <Button size="sm" icon="sparkle" busy={scoring && !stopping} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
-            {stoppedOn && !scoring ? t("score.tryAgain") : count("inbox.scoreMore", waiting)}
+          <Button size="sm" icon="sparkle" busy={(scoring && !stopping) || scoringElsewhere} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
+            {stopNote ? t("score.tryAgain") : count("inbox.scoreMore", waiting)}
           </Button>
         </span>
-      </p>
+      </div>
+    ) : signedOut ? (
+      <div className="list-note" data-tone="error">{stopNote}</div>
     ) : waitingText > 0 ? (
       <p className="list-note">{count("inbox.waitingText", waitingText)}</p>
     ) : null;
 
-  const found = groups.main.length + groups.lower.length + (asideTotal ?? groups.setAside.length);
+  const found = groups.main.length + groups.unscored.length + groups.lower.length + (asideTotal ?? groups.setAside.length);
   // A search says it found nothing only once the server has searched Set aside too.
   const settled = !searching || (aside.data !== undefined && !aside.isPlaceholderData);
   const empty =
-    only && settled && found === 0 ? (
+    fromLook && !query.trim() && settled && found === 0 ? (
+      <div className="list-empty">
+        <State title={t("empty.look.title")} body={t("empty.look.body")}>
+          <Button onClick={() => setParam("look", "")}>{t("inbox.programs.clear")}</Button>
+        </State>
+      </div>
+    ) : only && settled && found === 0 ? (
       <div className="list-empty">
         <State title={t("empty.programs.title")} body={t("empty.programs.body")}>
           <Button onClick={() => programs.onChange(null)}>{t("inbox.programs.clear")}</Button>
@@ -472,6 +510,10 @@ export function Inbox({ status }: { status: Status | null }) {
         <State title={t("empty.search.title", { query: query.trim() })} body={t("empty.search.body")}>
           <Button onClick={() => setQuery("")}>{t("inbox.search.clear")}</Button>
         </State>
+      </div>
+    ) : !searching && all.main.length === 0 && all.unscored.length > 0 ? (
+      <div className="list-empty">
+        <State title={t("empty.unscored.title")} body={t("empty.unscored.body")} />
       </div>
     ) : !searching && all.main.length === 0 ? (
       <div className="list-empty">
@@ -498,7 +540,10 @@ export function Inbox({ status }: { status: Status | null }) {
           onToggle={(key) => setOpen((o) => ({ ...o, [key]: !o[key] }))}
           queue={queue}
           run={run}
+          reading={looking}
           handlers={handlers}
+          narrowed={searching}
+          look={last && <LookLine last={last} only={fromLook} onOnly={(on) => setParam("look", on ? "last" : "")} />}
           note={note}
           empty={empty}
           scroller={scroller}

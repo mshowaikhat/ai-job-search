@@ -10,7 +10,7 @@ import { employmentTypeOf } from "./filters.ts";
 import { batchRunnerFor, type ScoringChoice } from "./scoring/runtimes.ts";
 import { answerObject, Stop, type BatchRunner, type Usage } from "./scoring/score.ts";
 import { roleKinds, type DoorKind } from "./relevance.ts";
-import { containsPhrase, places, tokens } from "./text.ts";
+import { containsPhrase, places, placesIn, tokens } from "./text.ts";
 
 export const RULE_STATES = ["proposed", "approved", "rejected"] as const;
 export type RuleState = (typeof RULE_STATES)[number];
@@ -52,10 +52,12 @@ const samePlace = (value: string, term: string) => {
   const named = places(term);
   return named.size > 0 && [...places(value)].some((p) => named.has(p));
 };
+// A rule on a place covers a job only when every place the job is open in is that place.
 function holds(field: MatchField, job: Matchable, term: string): boolean {
   if (field === "type") return employmentTypeOf({ title: job.title, employmentType: job.employmentType ?? null, door: job.door ?? null }) === term;
   const value = job[field] ?? "";
-  return containsPhrase(value, term) || (field === "location" && samePlace(value, term));
+  if (field === "location") return placesIn(value).every((one) => containsPhrase(one, term) || samePlace(one, term));
+  return containsPhrase(value, term);
 }
 
 // The first field of the match and the term of it the job holds, or null when the job does not match.

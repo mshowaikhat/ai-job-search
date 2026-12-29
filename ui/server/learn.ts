@@ -169,7 +169,7 @@ export function learn(store: Store, prefs: Preferences, followed: readonly Compa
         const next = withChange(prefs, rules, { rule: p.match });
         return { ...p, aside: effectOf(now, under(next.prefs, next.rules), under.view).aside };
       })
-      .filter((p) => p.aside * 2 <= listed.main + listed.lower)
+      .filter((p) => p.aside * 2 <= listed.main + listed.unscored + listed.lower)
       // Removals a rule in use already covers have nothing more to teach.
       .filter((p) => !rules.some((r) => inUse(r) && p.jobIds.every((id) => matches(r.match, byId.get(id)!))))
       .sort((a, b) => b.weight - a.weight || a.aside - b.aside || b.jobIds.length - a.jobIds.length);

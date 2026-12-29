@@ -15,6 +15,51 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [1.6.0] - Saudi edition
+
+Tag `saudi-v1.6.0`.
+
+- **The jobs you can get come first.** If you look for an intern or entry-level job, jobs for fresh graduates, or that
+  ask for a year at most, move from Lower matches to the main list unless their match is poor. The app also finds the
+  years of experience a posting asks for, in English and Arabic, before the AI has read it, and lists a job past your
+  limit last. That reading only orders the list. A job is set aside for its years only once the AI has read them, so a
+  misread sentence never hides one. A job for current students is set aside when you said you are not one, whatever its
+  score. While an AI is chosen, jobs it has not read yet are listed under "Not read by the AI yet", below the matches.
+  Jobs you saved or brought back stay where you put them.
+- **Only the app's own pages can use the app (security fix).** The app runs on your computer and always refused other
+  computers. It did not check which web page a request came from, so in every version before this one a website open in
+  the same browser could have sent the app a command, such as starting a search or changing a setting, while the app
+  was running. We found this in a review of our own code and know of no case where it was used. Requests from any other
+  website are now refused. You do not need to do anything after you update.
+- **Jobs in your cities are no longer hidden as "needs a move".** The AI often said a job in a city you chose needs a
+  move, and the app set it aside. A place you chose now counts as your place, and jobs hidden this way come back on
+  their own.
+- **A job open in several cities is kept.** Such a job was stored under the last city read, and could be deleted when
+  that city was not yours. A job that was once in one of your cities is now set aside at most, never deleted.
+- **A limit on the years a job asks for.** Preferences has the limit, taken from your levels until you set your own. A
+  job that asks for more is set aside or marked down, and says why.
+- **More searches for a first job.** If you look for an internship, LinkedIn is also searched for "Intern" and "Trainee",
+  and for "Fresh Graduate" if you look for an entry-level job. Such titles often name the level and not your role.
+- **Every new job is scored.** The limit of 24 after each search is gone. You can still set one in Settings.
+- **After an update your agent offers to check what older versions got wrong.** It lists the jobs and companies, says
+  what checking again costs, and does only what you pick (`bun run app recheck` in `ui/`).
+- **Running `/setup` again keeps what you changed since.** It used to put every earlier answer back. Each answer is now
+  applied once, and `--section <id>` runs one part alone.
+- **Two openings with the same company and title are two applications.** Applying to the second one could make it leave
+  the Inbox without reaching the Tracker. Each opening now has its own line in the Tracker.
+- **The page tells you more while it works.** The line at the top names each step, and shows a search or scoring that
+  your agent or the schedule runs. "Done" no longer waits for the companies' careers pages. Under the search box, "Last
+  look" says what the last search brought, and one press lists those jobs alone.
+- **Hidden text in job posts is caught in more cases**, with fixes taken from the original project.
+- **You hear at once when the AI program is signed out.** Before, a search ran for minutes and only then said that no job
+  could be scored. Now "Find new jobs" and the scheduled check ask Claude Code at the start whether it is signed in,
+  with no AI call and no wait. When it is signed out the search goes on, and the Inbox says that jobs are found but not
+  scored, and how to sign in. OpenCode has no way to ask this, so it says so only when scoring starts. An ended sign-in
+  is now also named as such, where it used to read as "the AI refused the request".
+- **A press no longer fails with "database is locked".** Saving or removing a job while a scheduled check or an agent
+  was writing could fail. Now each waits its turn. While the app runs, its newest changes are in `profile/jobs.db-wal`
+  beside `profile/jobs.db`, so close the app before you copy the `profile/` folder.
+
 ## [1.5.1] - Saudi edition
 
 Tag `saudi-v1.5.1`.

@@ -4,6 +4,7 @@ import { useLang } from "../lib/i18n.tsx";
 import { navigate } from "../lib/nav.ts";
 import { placeName } from "../lib/places.ts";
 import { langOf } from "../inbox/List.tsx";
+import { readsTexts } from "../inbox/model.ts";
 import { Button } from "../ui/Button.tsx";
 import { FIND_ICON } from "../ui/Icon.tsx";
 import { FitMark } from "../ui/FitMark.tsx";
@@ -18,8 +19,8 @@ export function Empty({ status }: { status: Status | null }) {
   const { t, lang } = useLang();
   const client = useQueryClient();
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
-  const best = picks(inbox.data?.main ?? []);
-  const looking = status ? status.activity.phase === "checking" || status.activity.phase === "reading" : false;
+  const best = picks(inbox.data ? [...inbox.data.main, ...inbox.data.unscored] : []);
+  const looking = readsTexts(status);
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
   const failed = () => {
     toast({ title: t("error.action"), icon: "warning-circle" });

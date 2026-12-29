@@ -5,7 +5,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { createApi, type Status } from "../server/api.ts";
 import { textQueue, open, scoringQueue } from "../server/db/index.ts";
 import type { Source } from "../server/refresh.ts";
-import { PER_CHECK, tallyOf } from "../server/scoring/score.ts";
+import { tallyOf } from "../server/scoring/score.ts";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 
 const CHOICE = { runtime: "claude", model: "haiku", effort: null } as const;
@@ -52,14 +52,14 @@ function stopped(options: Parameters<typeof fixtureWorkspace>[0], sources: Sourc
   return { ws, api, fetched, scored, status, settled, queue };
 }
 
-test("at startup the texts left waiting are read, then scored under the per-check limit, with no press", async () => {
+test("at startup the texts left waiting are read, then all scored, with no press", async () => {
   const s = stopped({ scoring: CHOICE });
   expect(s.queue()).toBe(3);
   await s.api.resume();
   const end = await s.settled();
   expect(s.fetched).toHaveLength(3);
   expect(s.queue()).toBe(0);
-  expect(s.scored).toEqual([{ lang: "en", limit: PER_CHECK, queued: 3 }]);
+  expect(s.scored).toEqual([{ lang: "en", limit: undefined, queued: 3 }]);
   expect(end.activity).toMatchObject({ phase: "done", ok: true });
   expect(end.texts).toMatchObject({ jobs: 3, fetched: 3 });
 });

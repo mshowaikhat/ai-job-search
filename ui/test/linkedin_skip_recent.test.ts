@@ -104,6 +104,7 @@ test("Look now on a company always sends its LinkedIn searches", () => {
   expect(plan(ws, { only: "company:Acme" })).toMatchObject({ leftOut: 0, names: ["company:Acme"] });
   expect(plan(ws, { only: "company:Acme" }).byName["company:Acme"]!.linkedin).toBeDefined();
   expect(plan(ws, { only: "company:Solo" })).toMatchObject({ leftOut: 0, names: ["company:Solo"] });
+  expect(plan(ws, { only: ["company:Acme", "company:Solo"] })).toMatchObject({ leftOut: 0, names: ["company:Acme", "company:Solo"] });
 });
 
 test("read again sends the searches the check before it left out, and leaves out the ones that check sent", () => {

@@ -6,6 +6,7 @@ import { hrefFor, onLinkClick } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
 import { useReachable } from "../lib/reachable.ts";
 import { setMode, useLook } from "../lib/theme.ts";
+import { unreadOf } from "../inbox/model.ts";
 import { SCREENS, type Screen, type ScreenId } from "../screens.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { FIND_ICON } from "../ui/Icon.tsx";
@@ -92,7 +93,7 @@ function FindJobs({ status }: { status: Status | null }) {
   const shown = starting && !view?.busy ? words.t("find.starting") : line;
   return (
     <>
-      <p className="status" role="status" data-tone={view?.tone} title={[line, view?.more, view?.cause].filter(Boolean).join("\n")}>
+      <p className="status" role="status" data-tone={view?.tone} title={[line, view?.cause].filter(Boolean).join("\n")}>
         {/* Keyed by the words without their numbers, so a new step settles in and a moving count does not flicker. */}
         <span className="status-text" key={view?.text.replace(/\d+/g, "#") ?? "none"}>
           {view?.problems && !starting ? (
@@ -140,7 +141,7 @@ export function Bar({ current, status }: { current: ScreenId; status: Status | n
   const { t, count } = useLang();
   const { mode } = useLook();
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox, enabled: status !== null });
-  const unread = inbox.data ? inbox.data.main.filter((j) => !j.seen).length : null;
+  const unread = inbox.data ? unreadOf(inbox.data) : null;
   const saved = status?.savedJobs ?? null;
   // Proposals learned from what the person removed that they have not seen yet. Not on Preferences itself: there they
   // are being seen.

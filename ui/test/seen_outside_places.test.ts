@@ -2,7 +2,7 @@
 // small memory instead: a job page opened once to learn the job's place is not opened again at every check. The class:
 // any followed company read from its list, any user with places, any job page that names a place outside them.
 import { expect, test } from "bun:test";
-import { dropOutOfPlace, getFilterResult, getJob, inboxJobs, jobId, open, SEEN_OUTSIDE_DAYS, setStatus, syncVerdicts, type Store } from "../server/db/index.ts";
+import { dropOutOfPlace, evaluateJobs, getFilterResult, getJob, inboxJobs, jobId, open, saveFacts, SEEN_OUTSIDE_DAYS, setStatus, syncVerdicts, type Store } from "../server/db/index.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { JobAnchor } from "../server/fetch/detect.ts";
@@ -81,10 +81,14 @@ test("a job page that could not be read is tried again at the next check", async
 
 test("a job a check took out for its place has its page opened no more at the checks after", async () => {
   const store = open(":memory:");
-  const { look, opened } = company(store, () => [{ url: URL_1, title: "Data Analyst" }], { [URL_1]: page("Jeddah, Saudi Arabia") });
-  await look(["Riyadh", "Jeddah"]);
-  expect(stored(store)).toEqual([{ url: URL_1, location: "Jeddah, Saudi Arabia" }]);
+  let place: string | undefined = "KAFD";
+  const { look, opened } = company(store, () => [{ url: URL_1, title: "Data Analyst", place }], { [URL_1]: page("KAFD") });
   await look(["Riyadh"]);
+  expect(stored(store)).toEqual([{ url: URL_1, location: "KAFD" }]);
+  place = "Jeddah, Saudi Arabia";
+  await look(["Riyadh"]);
+  expect(stored(store)).toEqual([]);
+  place = undefined;
   expect(stored(store)).toEqual([]);
   await look(["Riyadh"]);
   await look(["Riyadh"]);
@@ -125,7 +129,8 @@ test("a job not seen for SEEN_OUTSIDE_DAYS is forgotten: when a list shows it ag
   expect(opened).toEqual([URL_1, URL_1]);
 });
 
-// The owner's rule for dropOutOfPlace: it takes only jobs the location filter set aside, never one the Inbox lists.
+// The owner's rule for dropOutOfPlace: it takes only jobs the location filter set aside that
+// were never in the places, never one the Inbox lists.
 test("dropOutOfPlace removes only jobs set aside for their place; every job the Inbox lists stays", async () => {
   const store = open(":memory:");
   const rows: JobAnchor[] = [
@@ -133,13 +138,17 @@ test("dropOutOfPlace removes only jobs set aside for their place; every job the 
     { url: "https://jobs.example-co.sa/job/2/", title: "Data Analyst", place: "Jeddah, Saudi Arabia" },
     { url: "https://jobs.example-co.sa/job/3/", title: "Data Analyst", place: "Jeddah, Saudi Arabia" },
     { url: "https://jobs.example-co.sa/job/4/", title: "Data Analyst" },
+    { url: "https://jobs.example-co.sa/job/5/", title: "Data Analyst" },
   ];
   const { look } = company(store, () => rows, {});
   await look(["Riyadh", "Jeddah"]);
-  const [inPlace, untouched, saved, unplaced] = rows.map((r) => jobId({ source: "company:Example Co", url: r.url, title: r.title, company: "Example Co" }));
+  const [inPlace, untouched, saved, unplaced, elsewhere] = rows.map((r) => jobId({ source: "company:Example Co", url: r.url, title: r.title, company: "Example Co" }));
   setStatus(store, saved!, "saved");
   // Jeddah leaves the places: the stored verdicts follow, and the Inbox lists what is still in them.
   syncVerdicts(store, prefs(["Riyadh"]));
+  // One of the jobs that states no place turns out to be in Jeddah.
+  saveFacts(store, elsewhere!, { location: "Jeddah, Saudi Arabia" });
+  evaluateJobs(store, prefs(["Riyadh"]), [elsewhere!]);
   const listed = inboxJobs(store).map((j) => j.id);
   expect(listed).toContain(inPlace!);
   const all = store.db.query<{ id: string }, []>("SELECT id FROM jobs").all().map((j) => j.id);
@@ -147,7 +156,8 @@ test("dropOutOfPlace removes only jobs set aside for their place; every job the 
   expect(dropOutOfPlace(store, ["Riyadh"])).toBe(1);
   for (const id of listed) expect(getJob(store, id)).not.toBeNull();
   const gone = all.filter((id) => getJob(store, id) === null);
-  expect(gone).toEqual([untouched!]);
+  expect(gone).toEqual([elsewhere!]);
+  expect(setAside.has(untouched!)).toBe(true);
   for (const id of gone) expect(setAside.has(id)).toBe(true);
   expect(getJob(store, saved!)).not.toBeNull();
   // A job waiting for its place is not set aside for it, and stays.

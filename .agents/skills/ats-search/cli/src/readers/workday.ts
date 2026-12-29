@@ -1,6 +1,6 @@
 // Workday career sites, read through the public JSON search their pages call. No authentication;
 // see url-reference.md.
-import { MAX_PAGES, fold, htmlToText, jsonFetch, morePages, namedPlace, saysRemote, text } from "../helpers.js"
+import { MAX_PAGES, fold, htmlToText, jsonFetch, morePages, namedPlace, saysRemote, text, rowKey } from "../helpers.js"
 import { postingId, type EmploymentType, type Posting, type Reader } from "../posting.js"
 
 // Hosts are matched by their domain constants and built from the board, never written as
@@ -350,8 +350,8 @@ async function readFrom(b: Parsed, board: string, facets: Facets, first: unknown
   for (let n = 0; n < MAX_PAGES; n++) {
     const page = parseWorkdayPage(body, board, now)
     if (n === 0) total = page.total
-    const fresh = page.entries.map((e) => e.posting).filter((p) => !seen.has(p.id))
-    for (const p of fresh) seen.add(p.id)
+    const fresh = page.entries.map((e) => e.posting).filter((p) => !seen.has(rowKey(p)))
+    for (const p of fresh) seen.add(rowKey(p))
     postings.push(...fresh)
     offset += page.size
     if (!morePages({ size: page.size, total }, offset, fresh.length)) break

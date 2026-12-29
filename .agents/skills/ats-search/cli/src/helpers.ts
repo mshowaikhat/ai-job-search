@@ -114,6 +114,12 @@ export function morePages(page: { size: number; total: number }, offset: number,
 }
 
 /**
+ * What tells one row of a paged list from another. A board may list a job once per place under one id, and those rows
+ * may fall on different pages, so a row is a repeat only when its place is the same too.
+ */
+export const rowKey = (p: { id: string; location: string | null }): string => `${p.id}\n${p.location ?? ""}`
+
+/**
  * Convert a Unicode code point to a string. Uses `fromCodePoint` (not
  * `fromCharCode`) so supplementary-plane code points (e.g. emoji, U+1F600)
  * decode correctly, and drops out-of-range values instead of throwing.

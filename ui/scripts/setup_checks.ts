@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { findPython } from "../server/python.ts";
+import { claudeStatus } from "../server/scoring/signin.ts";
 
 export type Run = (cmd: string[], opts?: { cwd?: string; env?: Record<string, string>; timeoutMs?: number }) => { code: number | null; out: string };
 
@@ -38,16 +39,9 @@ export function claudeSignIn(runIt: Run = run): { ok: boolean; message: string }
   // The check itself did not finish (it timed out): not a reason to refuse the choice, so say what to do if scoring then fails.
   if (r.code === null) return { ok: true, message: "I could not tell whether Claude Code is signed in. If scoring later says \"Not logged in\", run claude auth login in a terminal." };
   // `claude auth status` prints a JSON object with loggedIn; an older CLI that lacks the command prints usage and exits 1.
-  const json = /\{[\s\S]*\}/.exec(r.out)?.[0];
-  if (json) {
-    try {
-      const status = JSON.parse(json) as { loggedIn?: boolean };
-      if (status.loggedIn === true) return { ok: true, message: "Claude Code is signed in." };
-      if (status.loggedIn === false) return { ok: false, message: SIGN_IN_FIX };
-    } catch {
-      // not JSON: read the text below
-    }
-  }
+  const status = claudeStatus(r.out);
+  if (status === "in") return { ok: true, message: "Claude Code is signed in." };
+  if (status === "out") return { ok: false, message: SIGN_IN_FIX };
   if (r.code === 0 && !/not (logged|signed) in/i.test(r.out)) return { ok: true, message: "Claude Code is signed in." };
   return { ok: false, message: SIGN_IN_FIX };
 }

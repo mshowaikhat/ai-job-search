@@ -9,7 +9,7 @@ import { fillPostings, placed, type NoPosting, type PostingFill } from "../fetch
 import type { ListRead } from "../fetch/list.ts";
 import { unconfirmedError, type Outcome, type RobotsOverride, type Rung } from "../fetch/ladder.ts";
 import { howOf, type ReadHow } from "../fetch/read.ts";
-import { seenOut, type Lane, type Source, type SourceResult, type Window } from "../refresh.ts";
+import { onePerJob, seenOut, type Lane, type Source, type SourceResult, type Window } from "../refresh.ts";
 import { matchUrl, type SourceMethod } from "./ats.ts";
 import { doorOf, isInterest, type Program } from "./doors.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
@@ -102,12 +102,12 @@ function listPostings(source: string, company: string, { outcome: out, anchors, 
 }
 
 // The lists of one company read in several places as one result: a place that cannot be read is a warning when another
-// can, with none read it is the first one's error, and a posting in two places is one.
+// can, with none read it is the first one's error, and a posting in two places is one, in both.
 function joinLists(lists: readonly string[], results: readonly SourceResult[]): SourceResult {
   if (results.length === 1) return results[0]!;
   const ok = results.filter((r): r is Extract<SourceResult, { kind: "ok" }> => r.kind === "ok");
   if (ok.length === 0) return results[0]!;
-  const postings = [...new Map(ok.flatMap((r) => r.postings).map((p) => [p.url, p])).values()];
+  const postings = onePerJob(ok.flatMap((r) => r.postings));
   const warnings = results.flatMap((r, i) => (r.kind === "error" ? [`${lists[i]}: ${r.message}`] : []));
   const how = ok[0]!.how && { ...ok[0]!.how, pages: ok.reduce((n, r) => n + (r.how?.pages ?? 0), 0) };
   return { kind: "ok", postings, ...(warnings.length ? { warnings } : {}), ...(how && { how }) };
@@ -305,13 +305,8 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
       else more.push(...read.postings.map((p) => ({ ...p, source: name, company: company.name, door: doorOf(door.program) })));
     }
     const filled = more.length ? await fill({ kind: "ok", postings: more }, rung) : null;
-    // A job on the main list and behind a door is the door's, with the place the main list gave it when the door gives none.
-    const byUrl = new Map(result.postings.map((p) => [p.url, p]));
-    for (const p of filled?.kind === "ok" ? filled.postings : more) {
-      const main = byUrl.get(p.url)?.location;
-      byUrl.set(p.url, !p.location && main ? { ...p, location: main } : p);
-    }
-    const postings = [...byUrl.values()];
+    // A job on the main list and behind a door is the door's, in the places both give it.
+    const postings = onePerJob([...(filled?.kind === "ok" ? filled.postings : more), ...result.postings]);
     const said = [...(result.warnings ?? []), ...warnings];
     return { ...result, postings, ...(said.length ? { warnings: said } : {}) };
   }

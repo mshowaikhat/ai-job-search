@@ -2,7 +2,7 @@
 // stdout, and what it changed in the user's files and jobs. Nothing here opens a site or calls a model: the verbs whose
 // live work would (follow, relink, check) run through test/fixtures/app_fake.ts, which gives the command the
 // fixture's fakes for those.
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +10,9 @@ import { getJob, getScore, open, scoreRuns, scoringQueue, setStatus, upsertJob }
 import { BLOCK_ERROR } from "../server/discover/failure.ts";
 import { AGENT_MODEL, VERB_NAMES } from "../scripts/app.ts";
 import { fixtureWorkspace, type FixtureOptions } from "../scripts/fixture_workspace.ts";
+
+// These start the real command line, one test once for every verb: seconds each while other suites run beside it.
+setDefaultTimeout(30_000);
 
 const UI = join(import.meta.dir, "..");
 type Run = { status: number | null; answer: Record<string, any>; stderr: string };
@@ -251,8 +254,8 @@ describe("import", () => {
 
 describe("scores an agent makes", () => {
   // A made-up user whose profile the rubric is built from, with one job waiting for a score.
-  function waiting() {
-    const ws = user();
+  function waiting(options: FixtureOptions = {}) {
+    const ws = user(options);
     const skill = join(ws.repo, ".claude", "skills", "job-application-assistant");
     mkdirSync(skill, { recursive: true });
     writeFileSync(join(skill, "01-candidate-profile.md"), "# Candidate\n\nA data analyst with four years of SQL and Power BI.\n");
@@ -299,6 +302,21 @@ describe("scores an agent makes", () => {
     } finally {
       store.db.close();
     }
+  });
+
+  test("a score made for a posting asking for far more years than the person's level is Poor in /rank's record too", () => {
+    const { ws, id } = waiting({ prefs: { locations: { allowed: ["Riyadh"] }, experience: ["entry"] } });
+    const store = open(ws.db, ws.repo);
+    const key = getJob(store, id)!.upstreamKey;
+    store.db.close();
+    const seen = join(ws.repo, "job_scraper", "seen_jobs.json");
+    mkdirSync(join(ws.repo, "job_scraper"), { recursive: true });
+    writeFileSync(seen, JSON.stringify({ seen: { [key]: { status: "new", title: "Data Analyst", company: "Example Co" } } }));
+    const file = join(ws.repo, "scores.json");
+    writeFileSync(file, JSON.stringify({ results: [{ ...result(id), min_years: 5 }] }));
+    expect(app(ws.repo, "scores", file).answer).toMatchObject({ ok: true, scored: 1 });
+    const entry = JSON.parse(readFileSync(seen, "utf8")).seen[key];
+    expect(entry).toMatchObject({ rank_score: 29, gaps: ["Asks for at least 5 years of experience"] });
   });
 
   test("a job already scored, or one the person saved, is refused with why, and its score is left as it was", () => {
@@ -391,5 +409,25 @@ describe("the instructions for agents", () => {
     for (const verb of VERB_NAMES) expect(rules).toContain(`bun run app ${verb}`);
     expect(rules).toContain("profile/jobs.db");
     for (const file of ["CLAUDE.md", "AGENTS.md"]) expect(readFileSync(join(UI, "..", file), "utf8")).toContain("bun run app");
+  });
+});
+
+describe("recheck", () => {
+  const LOST = { updated: true, history: { "Example Co": [{ fetched: 9, removed: 2 }, { fetched: 9, removed: 2 }] } };
+  const states = (r: Run) => (r.answer.recheck?.groups ?? []).map((g: { id: string; state: string }) => [g.id, g.state]);
+
+  test("lists what an older version lost, runs a chosen group to its end, and running it again changes nothing", () => {
+    const ws = user(LOST);
+    expect(states(app(ws.repo, "recheck"))).toEqual([["cities", "open"]]);
+    const ran = fake(ws.repo, "recheck", "run", "cities");
+    expect(ran.status).toBe(0);
+    expect(ran.answer.recheck.groups[0]).toMatchObject({ id: "cities", state: "done", companies: ["Example Co"], found: 2 });
+    expect(ran.stderr).toContain("cities: 1 of 1 checked again");
+    expect(states(fake(ws.repo, "recheck", "run", "cities"))).toEqual([["cities", "done"]]);
+  });
+
+  test("a group it does not know is refused", () => {
+    const ws = user(LOST);
+    expect(app(ws.repo, "recheck", "run", "all")).toMatchObject({ status: 1, answer: { code: "bad_request" } });
   });
 });

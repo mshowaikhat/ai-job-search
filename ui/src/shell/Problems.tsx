@@ -1,5 +1,5 @@
 import { failureWhat } from "../../server/discover/failure.ts";
-import { causeOf, lastLine } from "../../server/scoring/cause.ts";
+import { lastLine } from "../../server/scoring/cause.ts";
 import type { Failure } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -18,6 +18,7 @@ export function Problems({ failures, open, onOpenChange, onLook, onScore }: {
   const { t } = words;
   const sources = failures.filter((f) => f.kind === "source");
   const scoring = failures.find((f) => f.kind === "scoring");
+  const stop = scoring && stopWords(scoring.problem, scoring.error, words);
   const retryScoring = scoring !== undefined && scoring.problem !== "not_installed";
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={t("problems.title")} closeLabel={t("common.close")}>
@@ -51,13 +52,12 @@ export function Problems({ failures, open, onOpenChange, onLook, onScore }: {
         {scoring && (
           <li className="problem" data-source="scoring">
             <h3 className="problem-name">{t("problems.scoring")}</h3>
-            <p className="problem-body">{stopWords(scoring.problem, scoring.error, words).text}</p>
-            {scoring.problem === "failed" && scoring.error && (
+            <p className="problem-body">{stop!.title}. {stop!.body}</p>
+            {stop!.detail && (
               <p className="problem-said" dir="ltr" lang="en">
-                {t("cause.said", { said: lastLine(scoring.error) })}
+                {t("cause.said", { said: stop!.detail })}
               </p>
             )}
-            {scoring.problem === "failed" && causeOf(scoring.error) === "signed_out" && <p className="problem-body">{t("problems.signedOut")}</p>}
           </li>
         )}
       </ul>

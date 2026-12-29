@@ -7,6 +7,7 @@ import {
   type EmploymentType, type ExperienceLevel, type Preferences, type WorkMode,
   type Schedule,
 } from "./prefs.ts";
+import type { YearsChoice } from "./choices.ts";
 import type { Runtime, ScoringChoice } from "./scoring/runtimes.ts";
 
 export type Filters = {
@@ -26,8 +27,8 @@ export type Filters = {
   // Each kind of programme: true keeps it, false sets it aside, null until the user answers.
   graduatePrograms: boolean | null;
   tamheer: boolean | null;
-  // The most years of experience a posting may ask for, or null for no limit.
-  maxYearsAsked: number | null;
+  // The most years of experience a posting may ask for, "none" for no limit, or null to follow the levels.
+  maxYearsAsked: YearsChoice | null;
 };
 
 export type SettingsView = {
@@ -148,7 +149,7 @@ export function parseChange(sent: unknown): SettingsChange {
       filters.salaryMin = f.salaryMin === null ? null : Math.round(f.salaryMin as number);
     }
     if ("maxYearsAsked" in f) {
-      if (f.maxYearsAsked !== null && !isYears(f.maxYearsAsked)) throw new BadChange(`filters.maxYearsAsked must be a whole number of years from 0 to ${MAX_YEARS}, or null`);
+      if (f.maxYearsAsked !== null && f.maxYearsAsked !== "none" && !isYears(f.maxYearsAsked)) throw new BadChange(`filters.maxYearsAsked must be a whole number of years from 0 to ${MAX_YEARS}, "none" or null`);
       filters.maxYearsAsked = f.maxYearsAsked;
     }
     if ("places" in f) filters.places = words(f.places, "places");
@@ -194,8 +195,15 @@ function readRaw(path: string): Obj {
 // twice leaves the same file. Throws BadChange when the file would no longer parse.
 export function applyChange(path: string, change: SettingsChange): Preferences {
   const raw = readRaw(path);
-  // A new runtime and model keep the user's auto and perCheck answers.
-  if (change.scoring) raw.scoring = { ...(isObject(raw.scoring) ? raw.scoring : {}), ...change.scoring };
+  // A new runtime and model keep the user's auto and perCheck answers. A perCheck of null takes the limit away.
+  if (change.scoring) {
+    const scoring: Obj = { ...(isObject(raw.scoring) ? raw.scoring : {}), ...change.scoring };
+    if (scoring.perCheck === null) {
+      delete scoring.perCheck;
+      delete scoring.perCheckSet;
+    }
+    raw.scoring = scoring;
+  }
   if (change.schedule) raw.schedule = change.schedule;
   if (change.browser) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), maxRung: change.browser };
   if (change.readDespiteRobots !== undefined) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), readDespiteRobots: change.readDespiteRobots };

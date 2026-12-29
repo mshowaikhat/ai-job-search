@@ -18,10 +18,10 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { ToastSlot } from "../ui/Toast.tsx";
 import { dayOf, daysUntil } from "../tracker/model.ts";
-import { causeOf, lastLine } from "../../server/scoring/cause.ts";
+import { causeOf } from "../../server/scoring/cause.ts";
 import { stopWords } from "../shell/findStatus.ts";
 import { AgencyMark, langOf, ProgramMark } from "./List.tsx";
-import { asideReason, foundOn, isRemoved, scoreState } from "./model.ts";
+import { asideReason, foundOn, isRemoved, readsTexts, scoreState } from "./model.ts";
 
 function salaryText(job: InboxEntry, lang: Lang, t: ReturnType<typeof useLang>["t"]): string {
   const s = job.salary;
@@ -92,6 +92,16 @@ export function Fit({ job, reveal = false, children }: { job: InboxEntry; reveal
           {t(`fit.${fit}`)}
         </span>
       </div>
+      {job.score.held && (
+        <p className="score-status">
+          {t("score.held", { score: job.score.held.score, asked: job.score.held.asked, limit: job.score.held.limit })}{" "}
+          {!job.setAside && (
+            <a className="link" href={hrefFor("/preferences")} onClick={onLinkClick("/preferences")}>
+              {t("score.heldChange")}
+            </a>
+          )}
+        </p>
+      )}
       {said.reasons.length + said.gaps.length > 0 ? (
         <div className="reasons">
           {/* A heading with nothing under it reads as broken: each column shows only with something in it. */}
@@ -123,7 +133,7 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
 }) {
   const words = useLang();
   const { t } = words;
-  const state = scoreState(job, queue, run, kept);
+  const state = scoreState(job, queue, run, readsTexts(status), kept);
   const aside = kept ? null : asideReason(job);
   // A score that arrives while the job is open rises into place; one already there does not.
   const before = useRef({ id: job.id, scored: state.kind === "scored" });
@@ -180,13 +190,13 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
   const says =
     state.kind === "scoring" ? t("score.reading")
     : state.kind === "queued" ? t("score.queued")
-    // Only a text not tried yet is read on the next check; one the app tried and did not get waits on something else.
-    : state.kind === "waiting_text" ? t(job.text.state === "waiting" ? "score.waitingText" : "score.noText")
+    // Only a text not tried yet is read by a search; one the app tried and did not get waits on something else.
+    : state.kind === "waiting_text" ? t(state.read === "now" ? "score.textNow" : state.read === "next" ? "score.textNext" : "score.noText")
     : state.kind === "failed" && state.reason === "failed" ? t("score.failed.cause", { cause: t(`cause.${causeOf(failedSaid ?? "")}`) })
     : state.kind === "failed" ? t(`score.failed.${state.reason}`)
-    : stopped ? stopped.text
+    : stopped ? `${stopped.title}. ${stopped.body}`
     : t("score.notYet");
-  const said = failedSaid ? lastLine(failedSaid) : stopped?.detail;
+  const said = failedSaid ? stopWords("failed", failedSaid, words).detail : stopped?.detail;
   return (
     <section className="score" data-plain="" data-score-state={state.kind}>
       {state.kind !== "waiting_text" && (

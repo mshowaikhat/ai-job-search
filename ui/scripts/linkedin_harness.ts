@@ -26,13 +26,13 @@
 // asked, and the widest window the added role and the other roles were searched over. The careers part is timed by the
 // company runs; an app whose run ends with its careers read, LinkedIn's jobs joining it later, leaves the wait for
 // LinkedIn out of it.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createApi, type Status } from "../server/api.ts";
 import { loadCompanies, type Company } from "../server/companies.ts";
-import { open, setCompanySource, setReadRung, type JobInput, type Store } from "../server/db/index.ts";
+import { copyStore, open, setCompanySource, setReadRung, type JobInput, type Store } from "../server/db/index.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { SLOW_ERROR } from "../server/discover/failure.ts";
 import { liveFetcher } from "../server/enrich.ts";
@@ -181,7 +181,7 @@ function makeWorkspace(o: HarnessOptions, careers: readonly Careers[], { from, a
   const settings: FakeSettings = { corpus: resolve(o.corpus), latencyS: o.latencyS, offsetDays };
   writeFileSync(join(repo, FAKE_SETTINGS), JSON.stringify(settings));
   if (from) {
-    cpSync(from, ws.db);
+    copyStore(from, ws.db);
     return ws;
   }
   const store = open(ws.db, repo);
@@ -380,7 +380,7 @@ export async function runHarness(scenarios: readonly Scenario[], o: HarnessOptio
   try {
     const r = await runScenario("first", o, careers, first);
     if (scenarios.includes("first")) (reports.push(r), onReport(r));
-    cpSync(first.db, join(keep, "jobs.db"));
+    copyStore(first.db, join(keep, "jobs.db"));
     for (const scenario of scenarios) {
       if (scenario === "first") continue;
       const { minutes, offsetDays } = LATER[scenario];

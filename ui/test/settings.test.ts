@@ -4,6 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fakeDeps, fixtureWorkspace, FIXTURE_MODELS } from "../scripts/fixture_workspace.ts";
+import { yearsLimit } from "../server/choices.ts";
 import { createApi, type ApiDeps, type ModelList, type SettingsView } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import { loadPreferences } from "../server/prefs.ts";
@@ -62,6 +63,19 @@ test("a change is merged into preferences.json, keeping what Settings does not s
   // No minimum takes the minimum out.
   await call("/settings", "PUT", { filters: { salaryMin: null } });
   expect(raw().salaryMin).toBeUndefined();
+});
+
+test("the years limit of the levels can be taken away, and given back", async () => {
+  const { ws, call, raw } = setup();
+  writeFileSync(ws.prefs, JSON.stringify({ experience: ["entry"] }));
+  const save = async (maxYearsAsked: number | "none" | null) => {
+    const { status, body } = await call<SettingsView>("/settings", "PUT", { filters: { maxYearsAsked } });
+    const read = loadPreferences(ws.prefs);
+    return [status, body.filters.maxYearsAsked, raw().maxYearsAsked, read.ok && yearsLimit(read.prefs)];
+  };
+  expect(await save("none")).toEqual([200, "none", "none", null]);
+  expect(await save(4)).toEqual([200, 4, 4, 4]);
+  expect(await save(null)).toEqual([200, null, undefined, 2]);
 });
 
 test("a change that is not a setting, or would not parse, is refused and nothing is written", async () => {

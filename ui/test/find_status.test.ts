@@ -9,7 +9,7 @@ const NOW = new Date("2026-12-02T12:00:00.000Z");
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 const status = (activity: Activity, lastRun: Status["lastRun"] = { at: ago(2 * 3_600_000), ok: true, okAt: ago(2 * 3_600_000) }) => ({ activity, lastRun }) as Status;
 const en = (activity: Activity, lastRun?: Status["lastRun"]) => findView(status(activity, lastRun), NOW, words("en"));
-const landed = (main = 0, lower = 0, setAside = 0, notListed = 0) => ({ main, lower, setAside, notListed });
+const landed = (main = 0, lower = 0, setAside = 0, notListed = 0, unscored = 0) => ({ main, unscored, lower, setAside, notListed });
 const done = (over: Partial<Extract<Activity, { phase: "done" }>>): Activity => ({
   phase: "done", at: ago(5000), ok: true, error: null, found: 0, read: 0, scored: 0, problem: null, stopped: false, remaining: 0, waitingText: 0, landed: landed(), ...over,
 });
@@ -75,6 +75,11 @@ describe("while it runs", () => {
     expect(en(checking(["linkedin-search"], 0, 36, 36)).detail).toBe("search 36 of 36");
   });
 
+  test("then checks the titles no rule decided, in words of their own", () => {
+    expect(en({ phase: "titles", done: 0, of: 37 })).toMatchObject({ text: "Checking job titles, 0 of 37", busy: true });
+    expect(findView(status({ phase: "titles", done: 40, of: 90 }), NOW, words("ar")).text).toBe("جارٍ فحص المسميات الوظيفية، 40 من 90");
+  });
+
   test("then reads postings, then scores k of n", () => {
     expect(en({ phase: "reading", done: 12, of: 40, fetched: 10 })).toMatchObject({ text: "Reading postings, 12 of 40", busy: true });
     expect(en({ phase: "scoring", done: 2, of: 20, scored: 2, stopping: false })).toMatchObject({ text: "Scoring 3 of 20", busy: true });
@@ -94,14 +99,15 @@ describe("while it runs", () => {
 });
 
 describe("how it ended", () => {
-  test("says how many new jobs reached the person's list, and keeps the rest as a quiet fact", () => {
+  test("says how many new jobs reached the person's list, and nothing in a hover tip", () => {
     expect(en(done({ found: 12, scored: 20, landed: landed(12) }))).toEqual({ text: "Done. 12 new jobs for you", detail: "20 scored", tone: "plain", busy: false });
     expect(en(done({ found: 1, landed: landed(1) })).text).toBe("Done. 1 new job for you");
-    // The look that found 17 jobs, none of which reached the list.
+    // Jobs the AI has still to read are said as that, never as matches and never as nothing.
+    expect(en(done({ found: 6, landed: landed(0, 0, 0, 0, 6) })).text).toBe("Done. 6 new jobs, not read by the AI yet");
+    // The look that found 17 jobs, none of which reached the list: where they went is the Inbox's own line.
     expect(en(done({ found: 17, landed: landed(0, 1, 10, 6) }))).toEqual({
-      text: "Done. Nothing new for you", more: "Also found: 1 lower match, 10 set aside and 6 not listed", tone: "plain", busy: false,
+      text: "Done. Nothing new for you", tone: "plain", busy: false,
     });
-    expect(en(done({ found: 5, landed: landed(2, 0, 3) }))).toMatchObject({ text: "Done. 2 new jobs for you", more: "Also found: 3 set aside" });
     expect(en(done({})).text).toBe("Done. No new jobs");
     expect(en(done({ scored: 1 })).text).toBe("Done. 1 job scored");
   });
@@ -127,15 +133,18 @@ describe("how it ended", () => {
   test("a plain AI failure names its cause, and keeps the program's last line as the detail", () => {
     const said = (error: string) => stopWords("failed", error, words("en"));
     expect(said("claude: success: 401: Invalid API key · Please run /login")).toEqual({
-      text: "Scoring stopped: the AI program is signed out. Sign in to it, then try again", detail: "claude: success: 401: Invalid API key · Please run /login",
+      text: "Your AI is signed out", title: "Your AI is signed out", body: "Jobs are found but not scored. Sign in to your AI program again. In Claude Code, type /login.",
     });
     expect(said("opencode exited 1: Error: getaddrinfo ENOTFOUND api.example.com").text).toBe("Scoring stopped: the AI could not be reached");
     expect(said("claude: success: 529: Overloaded").text).toBe("Scoring stopped: the AI service is busy");
     expect(said("claude exited 1: something odd\nWarning: config ignored\nFatal: the thing broke")).toEqual({
-      text: "Scoring stopped: the AI program reported an error", detail: "Fatal: the thing broke",
+      text: "Scoring stopped: the AI program reported an error", title: "Scoring stopped", body: "The AI program reported an error", detail: "Fatal: the thing broke",
     });
-    expect(stopWords("failed", "claude: 401: Invalid API key", words("ar")).text).toBe("توقف التقييم: برنامج الذكاء الاصطناعي غير مسجّل الدخول. سجّل الدخول إليه ثم حاول مرة أخرى");
-    expect(stopWords("limit", "429", words("en"))).toEqual({ text: "Scoring stopped: the AI reached its usage limit. Try again later, or choose another AI in Settings" });
+    expect(stopWords("failed", "claude: 401: Invalid API key", words("ar")).title).toBe("يلزم تسجيل الدخول");
+    expect(stopWords("limit", "429", words("en"))).toEqual({
+      text: "Scoring stopped: the AI reached its usage limit. Try again later, or choose another AI in Settings",
+      title: "Scoring stopped", body: "The AI reached its usage limit. Try again later, or choose another AI in Settings",
+    });
   });
 
   test("after a while the bar goes back to when it last looked", () => {

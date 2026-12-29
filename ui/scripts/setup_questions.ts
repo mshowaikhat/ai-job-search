@@ -22,7 +22,7 @@ export const QUESTIONS = [
   { id: "linkedin", how: "asked", fields: ["linkedin.enabled", "linkedin.followedCompanies", "linkedin.locations"] },
   { id: "companies", how: "asked", fields: [] },
   { id: "scoring", how: "asked", fields: ["scoring.runtime", "scoring.model", "scoring.effort"] },
-  { id: "scheduledScoring", how: "default", fields: ["scoring.auto", "scoring.perCheck"] },
+  { id: "scheduledScoring", how: "default", fields: ["scoring.auto", "scoring.perCheck", "scoring.perCheckSet"] },
   { id: "schedule", how: "default", fields: ["schedule.enabled", "schedule.cadence", "schedule.time", "schedule.notify"] },
   { id: "browser", how: "default", fields: ["browser.maxRung"] },
   { id: "browseExtension", how: "default", fields: ["browser.browseExtension"] },
@@ -37,7 +37,7 @@ export const NOT_ASKED: Readonly<Record<string, string>> = {
   "linkedin.keywords": "the older name for roles, read from files written before roles existed",
   "locations.remote": "the older remote switch, which workModes replaces",
   "schedule.pausedUntil": "a pause the user sets from the app",
-  maxYearsAsked: "no limit until the user sets one on the Preferences screen, where the jobs it would set aside show at once",
+  maxYearsAsked: "the limit of the levels chosen until the user sets one or takes it away on the Preferences screen, where the jobs it would set aside show at once",
   "browser.readDespiteRobots": "off until the user turns on Settings' Pages closed to apps switch; question 21 only says it exists, and no answer is saved",
   "telegram.channels": "no channels until the user names one; an agent adds it with bun run app telegram add <channel>",
 };

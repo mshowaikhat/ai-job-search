@@ -1,10 +1,10 @@
 import { memo, useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useArrivals } from "../lib/arrivals.ts";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../lib/api.ts";
+import type { InboxEntry, InboxGroups, LastLook, ScoringQueue, ScoringRun } from "../lib/api.ts";
 import type { ProgramKind } from "../../server/relevance.ts";
 import { useRovingRows } from "../lib/focus.ts";
-import { formatDate, formatDayAgo, postedDay, type Lang } from "../lib/format.ts";
+import { formatDate, formatDayAgo, formatList, postedDay, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
 import { placeName } from "../lib/places.ts";
@@ -16,7 +16,7 @@ import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
 import { dayOf } from "../tracker/model.ts";
-import { asideLabel, closing, isRemoved, PROGRAM_ONLY, scoreState, sections, type ProgramOnly, type ScoreState } from "./model.ts";
+import { asideLabel, closing, isRemoved, PROGRAM_ONLY, scoreState, sections, unreadOf, type ProgramOnly, type ScoreState } from "./model.ts";
 import { ms, revealGroup } from "./motion.ts";
 
 // Latin text inside the Arabic page keeps Latin spacing and face, so it is tagged with its own language.
@@ -95,8 +95,7 @@ function Match({ job, state }: { job: InboxEntry; state: ScoreState }) {
     case "queued":
       return <span className="match">{t("row.queued")}</span>;
     case "waiting_text":
-      // Text not fetched yet comes with the next check; text a fetch could not get does not.
-      return <span className="match">{t(job.text.state === "waiting" ? "row.textNext" : "row.waitingText")}</span>;
+      return <span className="match">{t(state.read === "now" ? "row.textNow" : state.read === "next" ? "row.textNext" : "row.waitingText")}</span>;
     case "failed":
       return <span className="match">{t("row.failed")}</span>;
     case "none":
@@ -228,6 +227,29 @@ function ProgramsButton({ programs }: { programs: ProgramFilter }) {
   );
 }
 
+// What the last look for new jobs brought and where it went, kept until the next look, with the press that lists those
+// jobs alone and the way back.
+export function LookLine({ last, only, onOnly }: { last: LastLook; only: boolean; onOnly: (on: boolean) => void }) {
+  const { t, count, lang } = useLang();
+  const found = [
+    last.main > 0 && count("inbox.look.forYou", last.main),
+    last.unscored > 0 && count("inbox.look.unscored", last.unscored),
+    last.lower > 0 && count("inbox.look.lower", last.lower),
+    last.setAside > 0 && count("inbox.look.aside", last.setAside),
+    last.repeats > 0 && count("inbox.look.repeats", last.repeats),
+  ].filter((part) => part !== false);
+  return (
+    <p className="list-look">
+      <span>{found.length ? t("inbox.look", { list: formatList(found, lang) }) : t("inbox.look.none")}</span>
+      {(found.length > 0 || only) && (
+        <button type="button" className="link" onClick={() => onOnly(!only)} data-action="last-look">
+          {t(only ? "inbox.programs.clear" : "inbox.look.show")}
+        </button>
+      )}
+    </p>
+  );
+}
+
 // Set aside as the list draws it: how many jobs it holds (null while a search of it is under way), how many the next
 // page brings (0 once every page is loaded), and the press that loads it.
 export type AsideRows = { total: number | null; next: number; loading: boolean; onMore: () => void };
@@ -245,20 +267,24 @@ type ListProps = {
   onToggle: (group: "lower" | "setAside") => void;
   queue: ScoringQueue | undefined;
   run: ScoringRun | null | undefined;
+  // A search is going that still reads posting texts (model.ts readsTexts).
+  reading: boolean;
   handlers: RowHandlers;
+  // A search or a filter narrows the list.
+  narrowed: boolean;
+  look: ReactNode;
   note: ReactNode;
   empty: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
 };
 
-export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, handlers, note, empty, scroller }: ListProps) {
+export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, reading, handlers, narrowed: searching, look, note, empty, scroller }: ListProps) {
   const { t, count } = useLang();
   const now = useNow();
   useRovingRows(scroller, selected);
   const { today, earlier } = sections(groups.main, now);
-  const unread = all.main.filter((j) => !j.seen).length;
-  const searching = query.trim() !== "" || programs.only !== null;
-  const found = groups.main.length + groups.lower.length + (aside.total ?? groups.setAside.length);
+  const unread = unreadOf(all);
+  const found = groups.main.length + groups.unscored.length + groups.lower.length + (aside.total ?? groups.setAside.length);
 
   // Rows stagger in once, on the first paint. After that only a row new to the list (a new job, an Undo) animates.
   const [first, setFirst] = useState(true);
@@ -266,7 +292,7 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
     const timer = setTimeout(() => setFirst(false), 900);
     return () => clearTimeout(timer);
   }, []);
-  const isNew = useArrivals([...all.main, ...all.lower, ...all.setAside].map((j) => j.id));
+  const isNew = useArrivals([...all.main, ...all.unscored, ...all.lower, ...all.setAside].map((j) => j.id));
 
   // An opened group scrolls up to the top of the list once it has grown. A closed group draws no rows, once it has
   // finished closing: Set aside can hold thousands.
@@ -282,7 +308,7 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
   let i = 0;
   const rows = (list: InboxEntry[], staggered: boolean) =>
     list.map((job) => (
-      <Row key={job.id} job={job} index={staggered ? i++ : 99} selected={job.id === selected} isNew={isNew(job.id)} score={scoreState(job, queue, run)} handlers={handlers} />
+      <Row key={job.id} job={job} index={staggered ? i++ : 99} selected={job.id === selected} isNew={isNew(job.id)} score={scoreState(job, queue, run, reading)} handlers={handlers} />
     ));
   const group = (key: "lower" | "setAside", label: string, list: InboxEntry[], total: number, more = 0) => {
     // A search opens every group that holds a result.
@@ -335,6 +361,7 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
         </div>
         <ProgramsButton programs={programs} />
         </div>
+        {look}
         {note}
       </header>
       <Scroll ref={scroller} data-first={first ? "" : undefined}>
@@ -355,6 +382,15 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
               <span className="sect-n">{earlier.length}</span>
             </h3>
             <ul className="rows">{rows(earlier, true)}</ul>
+          </>
+        )}
+        {groups.unscored.length > 0 && (
+          <>
+            <h3 className="sect" data-sect="unscored">
+              {t("inbox.group.unscored")}
+              <span className="sect-n">{groups.unscored.length}</span>
+            </h3>
+            <ul className="rows">{rows(groups.unscored, true)}</ul>
           </>
         )}
         <div className="list-end" />

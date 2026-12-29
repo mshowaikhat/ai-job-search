@@ -1,7 +1,13 @@
 {
-  "current": "1.5.1",
+  "current": "1.6.0",
   "releaseUrl": "https://github.com/mshowaikhat/ai-job-search/releases/tag/saudi-v{version}",
   "releases": {
+    "1.6.0": {
+      "summary": {
+        "en": "Lists the jobs you can get first, stops hiding jobs in your own cities, scores every new job, lets only its own pages use it, and your agent shows you what older versions got wrong, to check again as you choose.",
+        "ar": "يعرض أولًا الوظائف التي يمكنك الحصول عليها، ولا يُخفي الوظائف في مدنك، ويقيّم كل وظيفة جديدة، ولا تستخدمه إلا صفحاته، ويعرض عليك وكيلك ما أخطأت فيه النسخ السابقة لتختار ما يُفحص من جديد."
+      }
+    },
     "1.5.1": {
       "summary": {
         "en": "Fills in the LinkedIn page of companies you already follow from their own sites, so their jobs are searched by the company and not by its name alone.",
@@ -95,6 +101,17 @@
       "when": { "is": "interest_tasks_waiting" },
       "apply": "Tell the user which followed companies only take a profile and give each link, as listed under \"Register interest manually\" on the Companies screen. They send a profile once by hand and mark it Done there. Never fill in a form or write to a mailbox yourself.",
       "rank": 13
+    },
+    {
+      "id": "check-again-after-fixes",
+      "version": "1.6.0",
+      "ask": {
+        "en": "Older versions hid or lost some jobs by mistake. Want to see which, and choose what to check again? Recommended: yes.",
+        "ar": "أخفت النسخ السابقة بعض الوظائف أو فقدتها بالخطأ. هل تريد أن ترى ما حدث وتختار ما يُفحص من جديد؟ الموصى به: نعم."
+      },
+      "when": { "is": "recheck_waiting" },
+      "apply": "On yes, run `bun run app recheck` in the ui folder. Tell the user in plain words what each group is, how many there are, and what checking it again takes (time, their AI, money). For moved, name the jobs and say they are back in the Inbox already. Recommend cities, which reads the companies again without their AI, and leave the groups that use their AI to them. Then ask which to check again and run only those: `bun run app recheck run <group> ...`.",
+      "rank": 5
     }
   ]
 }

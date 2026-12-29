@@ -20,8 +20,8 @@ Do not put your own profile, CV, tracker or job data in a report. Describe the p
 
 The app keeps personal data on your computer. There is no account and no server run by this project.
 
-- **What is stored.** Your answers, preferences, followed companies, the job database (`profile/jobs.db`), your private profile copy and the tracker are files under the repo folder. Git ignores them, and a pre-commit check (`ui/scripts/privacy.py`) refuses any commit that holds them or the name from your profile.
-- **What the app serves.** It listens on `127.0.0.1` only, so another computer on your network cannot reach it.
+- **What is stored.** Your answers, preferences, followed companies, the job database (`profile/jobs.db`, with `jobs.db-wal` and `jobs.db-shm` beside it while the app runs), your private profile copy and the tracker are files under the repo folder. Git ignores them, and a pre-commit check (`ui/scripts/privacy.py`) refuses any commit that holds them or the name from your profile.
+- **What the app serves.** It listens on `127.0.0.1` only, so another computer on your network cannot reach it. It answers only its own pages and programs on your computer: a request from any other website open in your browser is refused.
 - **What leaves the computer.**
   - Requests to the career pages of the companies you follow, and to LinkedIn if you turned it on.
   - The name of a company you ask it to find, sent to DuckDuckGo to look for the company's careers page.
@@ -29,7 +29,7 @@ The app keeps personal data on your computer. There is no account and no server 
   - Nothing else. The server code makes no other outbound requests, and the app has no analytics or update ping. "Update the app" fetches from the remote your branch follows, only when you press it.
 - **What the chat commands do.** `/apply` and the others read and write your files, fetch postings and research companies with Claude Code or OpenCode, under the permission rules below.
 
-The checks behind these claims are in the code: `ui/server/serve.ts` (loopback), `ui/server/scoring/runtimes.ts` (no tools) and `ui/scripts/privacy.py`. They are reviewed by reading, not by an outside audit.
+The checks behind these claims are in the code: `ui/server/serve.ts` (loopback), `ui/server/app.ts` (own pages only), `ui/server/scoring/runtimes.ts` (no tools) and `ui/scripts/privacy.py`. They are reviewed by reading, not by an outside audit.
 
 ## Threat model, honestly stated
 
