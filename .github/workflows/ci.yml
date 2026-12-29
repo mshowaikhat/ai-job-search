@@ -108,7 +108,8 @@ jobs:
     name: Python tool tests (Windows, Python 3.14)
     needs: [lint, security-guards]
     runs-on: windows-latest
-    timeout-minutes: 20
+    # This edition's installer tests (tests/test_install_ps1.py) take about 30 minutes on GitHub's Windows machines.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
